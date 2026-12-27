@@ -337,6 +337,7 @@ List what's authorized any time by checking the alias keys in `.secrets/tokens.j
 | `spoolcast run --force <key-or-prefix>` | Re-post matching items even if ledgered as posted. Matches an exact item key (e.g. `mychannel/2026-06-20_demo/clipA`) or any key under a path prefix (e.g. `mychannel/2026-06-20_demo` forces every video in that folder). |
 | `spoolcast auth youtube` | Authorize a YouTube channel (loopback on `127.0.0.1:8080`); run once per channel. Alias via `--name <alias>`. |
 | `spoolcast auth facebook` | One-time FB token exchange (paste token at the prompt). Non-interactive: `spoolcast auth facebook --token <t>`. |
+| `spoolcast --help`, `spoolcast <command> --help` | Usage, queue file formats, output and exit codes, written to be enough for a coding agent. `-h` and `spoolcast help <command>` work too. Never uploads or authorizes. |
 | `npm run typecheck` | `tsc --noEmit`. |
 
 **Quota awareness:** a YouTube `videos.insert` costs **1600 quota units**; the default daily
@@ -441,6 +442,7 @@ npm start -- run --dry-run     # run from source via tsx
 ```
 src/
 ├── cli.ts                # command dispatcher — `run`, `auth youtube|facebook`, help, --version
+├── help.ts               # help text per command
 ├── config.ts             # working-root resolution, scopes, Graph API version, schedule windows
 ├── tokens.ts             # load/save tokens; read google-client / fb-app creds
 ├── state.ts              # ledger load/save (atomic); isPosted / markPosted / markFailed; legacy-key migration

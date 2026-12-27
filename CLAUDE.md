@@ -45,6 +45,7 @@ without running both.
 
 | File | Responsibility | Don't put here |
 |------|----------------|----------------|
+| `src/help.ts` | Help text per command. Update it whenever a flag, metadata field, output line or exit code changes. | Flag parsing for commands. |
 | `src/config.ts` | All paths, scopes, Graph API version, schedule-window constants, accepted video extensions (`VIDEO_EXTENSIONS`). | Logic. |
 | `src/video.ts` | List **all** video files in a folder by extension (`listVideoFiles`, regardless of stem — a folder may hold several); resolve a single video's meta file as `<video-stem>.json` (preferred) or the shared sibling `meta.json` (`resolveMetaForVideo`, named wins); derive MIME from extension (`videoMimeType`). | Probing, upload logic. |
 | `src/tokens.ts` | Keyed token store (N accounts/platform); account resolution (`getYouTubeAccount`/`getFacebookAccount`); legacy-shape migration; reads `google-client.json` / FB app creds. **Atomic writes.** | Upload logic. |

@@ -9,23 +9,7 @@
  */
 
 import fs from 'node:fs';
-
-const USAGE = `spoolcast — spool folder → scheduled YouTube & Facebook uploads
-
-Usage
-  spoolcast run [--dry-run] [--force <key>]   Upload every queued item not yet posted
-  spoolcast auth youtube [--alias <name>]     Authorize a YouTube channel
-  spoolcast auth facebook [--alias <name>]    Authorize a Facebook Page
-  spoolcast help                              Show this message
-  spoolcast --version                         Print the installed version
-
-Layout
-  Reads ./queue and ./.secrets relative to the current directory.
-  Set SPOOLCAST_HOME to point at a different working root.
-
-Docs
-  https://github.com/jaycverg/spoolcast
-`;
+import { helpFor, wantsHelp } from './help.js';
 
 /** The package's own version, read from the manifest shipped alongside dist/. */
 function version(): string {
@@ -39,7 +23,15 @@ function fail(message: string): never {
   process.exit(1);
 }
 
-const [command, subcommand] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const [command, subcommand] = args;
+
+// Answered before dispatch: importing an entry module runs it, so a help request that
+// reached `run` would perform a live upload.
+if (wantsHelp(args) || (command !== 'help' && subcommand === 'help')) {
+  console.log(helpFor(command));
+  process.exit(0);
+}
 
 switch (command) {
   case 'run':
@@ -53,10 +45,8 @@ switch (command) {
     break;
 
   case 'help':
-  case '--help':
-  case '-h':
   case undefined:
-    console.log(USAGE);
+    console.log(helpFor(subcommand));
     break;
 
   case '--version':
