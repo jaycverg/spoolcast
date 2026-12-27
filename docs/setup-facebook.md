@@ -71,15 +71,13 @@ What it does:
 3. If you admin more than one Page, it prompts you to pick; if only one, it auto-selects.
 4. Saves the selected `page_id` + **non-expiring Page token** to `.secrets/tokens.json`.
 
-**Non-interactive form** (note the `--` so npm forwards the flag to the script):
+**Non-interactive form** (the token ends up in your shell history, so prefer the prompt):
 
 ```bash
 spoolcast auth facebook --token <your-short-lived-token>
 ```
 
-> ⚠️ Don't write `spoolcast auth facebook --token <...>` **without** the `--` — npm would swallow
-> `--token` as its own flag and the script wouldn't receive it. The interactive prompt above is
-> the foolproof option.
+Add `--name <alias>` to choose the account's alias yourself. Otherwise it comes from the Page name.
 
 ## 5. Verify
 
@@ -113,7 +111,6 @@ non-conforming file fails at upload and is recorded as `failed`:
 | `No pages found for this user token` | Your account doesn't admin any Page, or you forgot the `pages_show_list` scope. Confirm you're a Page admin and re-generate the token with all three scopes. |
 | `Missing FB app credentials` | `FB_APP_ID`/`FB_APP_SECRET` not exported and no `.secrets/fb-app.json`. See step 2. |
 | `Long-lived token exchange failed` | Wrong app id/secret, or the short-lived token was already expired (>~1h). Generate a fresh token (step 3) and retry. |
-| Script got no `--token` value | You used `--token` without the `--` separator. Use `spoolcast auth facebook --token <t>` or just run `spoolcast auth facebook` and paste at the prompt. |
 | Reel upload fails with a spec error | The clip violates the Reels requirements above (aspect/duration/resolution). Re-export and retry — the ledger will retry just that target. |
 | Scheduled time rejected | Facebook requires the schedule to be **10 min – 6 months** in the future. Adjust `publishAt`. |
 

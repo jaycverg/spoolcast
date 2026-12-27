@@ -144,7 +144,7 @@ npm install -g spoolcast
 mkdir -p ~/vlog && cd ~/vlog     # your content library — queue/ and .secrets/ live here
 ```
 
-### 1. One-time platform setup (manual — see below)
+### 1. Set up each platform (see [below](#set-up-each-platform))
 
 You must create a Google OAuth client and a Meta app yourself; these can't be scripted.
 **Step-by-step guides:** [`docs/setup-youtube.md`](docs/setup-youtube.md) ·
@@ -346,42 +346,61 @@ than 6 YouTube uploads. Request a quota increase from Google if you need more.
 
 ---
 
-## One-time platform setup (manual)
+## Set up each platform
 
-These steps are interactive and on you — the tool can't bootstrap them.
+Do this once per platform, from your working directory (the one that holds `queue/`). These steps
+happen on each platform's own site, so the tool can't do them for you.
 
-### Google / YouTube
+| Platform  | Status            | Command                   | Credentials file                  | Full guide                                           |
+|-----------|-------------------|---------------------------|-----------------------------------|------------------------------------------------------|
+| YouTube   | Supported         | `spoolcast auth youtube`  | `.secrets/google-client.json`     | [`docs/setup-youtube.md`](docs/setup-youtube.md)     |
+| Facebook  | Supported         | `spoolcast auth facebook` | `.secrets/fb-app.json`            | [`docs/setup-facebook.md`](docs/setup-facebook.md)   |
+| Instagram | Not available yet | none yet                  | `.secrets/fb-app.json` (same app) | [`docs/setup-instagram.md`](docs/setup-instagram.md) |
+| TikTok    | Not available yet | none yet                  | `.secrets/tiktok-app.json`        | [`docs/setup-tiktok.md`](docs/setup-tiktok.md)       |
 
-1. [GCP Console](https://console.cloud.google.com) → create a project.
-2. **APIs & Services → Library** → enable **YouTube Data API v3**.
-3. **OAuth consent screen** → add yourself as a **test user** (so the unverified app can be used).
-4. **Credentials** → create an **OAuth 2.0 Client ID** of type **Desktop app**.
-5. Download the JSON and save it as **`.secrets/google-client.json`** (it must have the
-   top-level `"installed"` key — the Desktop-app format).
-6. Run `spoolcast auth youtube`, complete consent in the browser; the refresh token is saved to
-   `.secrets/tokens.json`. (The consent URL uses `prompt=consent` so a refresh token is
-   always returned.)
+Authorized accounts are saved in `.secrets/tokens.json`. Never commit `.secrets/`.
+
+### YouTube
+
+1. In the [Google Cloud Console](https://console.cloud.google.com), create a project and enable
+   **YouTube Data API v3**.
+2. Set up the **OAuth consent screen** as **External**, and add the channel's Google account as a
+   **test user**.
+3. Click **Publish app**. While the app is in *Testing*, Google expires your authorization after 7 days.
+4. Create an **OAuth client ID** of type **Desktop app**, download the JSON, and save it as
+   `.secrets/google-client.json`.
+5. Run `spoolcast auth youtube` and choose the channel in the browser. Repeat for each channel.
 
 ### Facebook
 
-1. [Meta for Developers](https://developers.facebook.com) → create an app (**Business** type).
-2. Provide the app credentials to the tool — **either**:
-   - set env vars `FB_APP_ID` and `FB_APP_SECRET`, **or**
-   - create `.secrets/fb-app.json`: `{ "app_id": "…", "app_secret": "…" }`.
-3. In the [Graph API Explorer](https://developers.facebook.com/tools/explorer), generate a
-   **short-lived user token** with scopes `pages_show_list`, `pages_manage_posts`,
-   `pages_read_engagement`.
-4. Run `spoolcast auth facebook` and paste the token at the prompt (or non-interactively,
-   `spoolcast auth facebook --token <short-lived-token>`). The script exchanges it for a
-   long-lived token, lists your Pages (prompts if more than one), and saves the selected
-   `page_id` + non-expiring page token to `.secrets/tokens.json`.
+1. In [Meta for Developers](https://developers.facebook.com), create a **Business** type app.
+2. Save its ID and secret as `.secrets/fb-app.json`: `{ "app_id": "…", "app_secret": "…" }`
+   (or set `FB_APP_ID` and `FB_APP_SECRET`).
+3. In the [Graph API Explorer](https://developers.facebook.com/tools/explorer), generate a user token
+   with `pages_show_list`, `pages_manage_posts` and `pages_read_engagement`.
+4. Run `spoolcast auth facebook`, paste the token, and choose the Page. Repeat for each Page.
 
-> Full walkthrough: [`docs/setup-youtube.md`](docs/setup-youtube.md) and
-> [`docs/setup-facebook.md`](docs/setup-facebook.md).
+Posting to a Page you own works without Meta's App Review.
 
-> **App Review:** posting to a Page **you own** while the app is in development mode works
-> **without** App Review. App Review + Business Verification are only required to act on Pages
-> you don't own, or to take the app public.
+### Instagram (not available yet)
+
+You can prepare the account now:
+
+1. Switch the Instagram account to a professional one and link it to your Facebook Page.
+2. Add **Instagram** to the same Meta app, using **API setup with Facebook login**.
+3. Add `instagram_basic` and `instagram_content_publish` to the token's permissions.
+
+### TikTok (not available yet)
+
+You can prepare the app now:
+
+1. In [TikTok for Developers](https://developers.tiktok.com), create a **Desktop** app and a **Sandbox**.
+2. Add **Login Kit** (redirect URI `http://127.0.0.1:8080/callback/`) and **Content Posting API**,
+   with the `video.upload` scope.
+3. Add your TikTok account as a **target user**.
+4. Save the credentials as `.secrets/tiktok-app.json`: `{ "client_key": "…", "client_secret": "…" }`.
+
+The plan is for videos to arrive as drafts in your TikTok inbox, for you to finish in the app.
 
 ---
 
