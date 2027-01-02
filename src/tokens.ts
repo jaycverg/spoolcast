@@ -87,14 +87,14 @@ function resolveAccount<T>(
 ): ResolvedAccount<T> {
   const keys = Object.keys(map ?? {});
   if (keys.length === 0) {
-    throw new Error(`No ${platform} accounts authorized. Run: npm run auth:${platform}`);
+    throw new Error(`No ${platform} accounts authorized. Run: spoolcast auth ${platform}`);
   }
   if (key) {
     const account = map![key];
     if (!account) {
       throw new Error(
         `No ${platform} account "${key}". Authorized: ${keys.join(', ')}. ` +
-        `Run "npm run auth:${platform}" to add it.`
+        `Run "spoolcast auth ${platform} --name ${key}" to add it.`
       );
     }
     return { key, account };

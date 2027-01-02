@@ -67,29 +67,58 @@ spoolcast auth facebook
 
 What it does:
 1. Exchanges your short-lived token for a **long-lived user token** (using the app id/secret).
-2. Calls `GET /me/accounts` to list Pages you administer.
-3. If you admin more than one Page, it prompts you to pick; if only one, it auto-selects.
-4. Saves the selected `page_id` + **non-expiring Page token** to `.secrets/tokens.json`.
+2. Lists the Pages you granted: those Facebook lists for your account, plus any the token was
+   granted but Facebook left out of that list.
+3. Picks the Page:
+   - Several Pages: it asks you which one.
+   - One Page and no `--name`: it takes that Page.
+   - One Page and `--name <alias>`: it takes it when the alias is the Page's own name (as in
+     `my-page` for "My Page") or already holds that Page. Otherwise it asks.
+4. Saves the Page's id, name and **non-expiring Page token** to `.secrets/tokens.json`, and prints
+   which Page was saved under which alias and which Page it replaced:
 
-**Non-interactive form** (note the `--` so npm forwards the flag to the script):
+```
+✓ Saved page "My Page" (1234567890) as alias "my-page".
+  Replaced: nothing (new alias)
+  Use it in meta.json as a target: "facebook:my-page"
+```
+
+When it has to ask but there is no terminal (a script, a scheduled job), it saves nothing, lists
+the Pages and exits with an error. Use `--page` there.
+
+**Non-interactive form** (the token ends up in your shell history, so prefer the prompt):
 
 ```bash
 spoolcast auth facebook --token <your-short-lived-token>
 ```
 
-> ⚠️ Don't write `spoolcast auth facebook --token <...>` **without** the `--` — npm would swallow
-> `--token` as its own flag and the script wouldn't receive it. The interactive prompt above is
-> the foolproof option.
+Add `--name <alias>` to choose the account's alias yourself. Otherwise it comes from the Page name.
+Options the command does not know are rejected.
+
+### A Page is missing from the list
+
+Facebook sometimes leaves a Page out. Name it by its numeric id:
+
+```bash
+spoolcast auth facebook --page 1234567890
+```
+
+- The id is on the Page under **About → Page transparency**.
+- `--page` reads that Page directly, whether or not it is in the list. It does not ask which Page.
+- It saves under the alias made from the Page's name, unless you pass `--name`.
+- If it fails, generate a new token (step 3) and make sure that Page is ticked in Facebook's
+  approval dialog, and that your account is an admin of it.
 
 ## 5. Verify
 
 ```bash
-spoolcast run --dry-run
+spoolcast accounts
 ```
 
-Offline check that the project runs. The real proof is a live scheduled post — confirm it in
-**Facebook Page → Professional dashboard / Publishing tools → Scheduled posts** (videos) and the
-Page's **Reels** section.
+For each saved Page it shows whether the login works, whether it is still the same Page, whether
+it can post, and when Facebook stops giving the app the Page's data. The real proof is a live
+scheduled post — confirm it in **Facebook Page → Professional dashboard / Publishing tools →
+Scheduled posts** (videos) and the Page's **Reels** section.
 
 ---
 
@@ -110,10 +139,13 @@ non-conforming file fails at upload and is recorded as `failed`:
 
 | Symptom | Cause / fix |
 |---------|-------------|
-| `No pages found for this user token` | Your account doesn't admin any Page, or you forgot the `pages_show_list` scope. Confirm you're a Page admin and re-generate the token with all three scopes. |
+| `No pages found for this user token` | Your account doesn't admin any Page, or you forgot the `pages_show_list` scope. Confirm you're a Page admin and re-generate the token with all three scopes, or name the Page with `--page <id>`. |
+| The Page you want is not listed, or `This list may be incomplete` | Run `spoolcast auth facebook --page <id>`. See [A Page is missing from the list](#a-page-is-missing-from-the-list). |
+| `Could not read page <id>` | Facebook granted the Page but would not hand over its details; the reason follows. Check that you are an admin of it. |
+| `Page <id> gave no Page token` | Your account cannot manage that Page. Check the id, and that you are an admin. |
+| `Nothing saved: there is no terminal to ask which page to use` | Run again with `--page <id>`, using an id from the list it printed. |
 | `Missing FB app credentials` | `FB_APP_ID`/`FB_APP_SECRET` not exported and no `.secrets/fb-app.json`. See step 2. |
 | `Long-lived token exchange failed` | Wrong app id/secret, or the short-lived token was already expired (>~1h). Generate a fresh token (step 3) and retry. |
-| Script got no `--token` value | You used `--token` without the `--` separator. Use `spoolcast auth facebook --token <t>` or just run `spoolcast auth facebook` and paste at the prompt. |
 | Reel upload fails with a spec error | The clip violates the Reels requirements above (aspect/duration/resolution). Re-export and retry — the ledger will retry just that target. |
 | Scheduled time rejected | Facebook requires the schedule to be **10 min – 6 months** in the future. Adjust `publishAt`. |
 

@@ -1,8 +1,8 @@
 /**
  * One-time YouTube OAuth 2.0 installed-app loopback flow.
  *
- * Run with: npm run auth:youtube              (alias derived from the channel title)
- *           npm run auth:youtube -- --name x  (explicit alias)
+ * Run with: spoolcast auth youtube           (alias derived from the channel title)
+ *           spoolcast auth youtube --name x  (explicit alias)
  *
  * Starts a local HTTP server, opens the consent URL in your browser, captures the
  * auth code, exchanges it for tokens, detects which channel was authorized, and

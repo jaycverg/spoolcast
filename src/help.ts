@@ -32,6 +32,8 @@ WORKFLOW
   2. Create the queue files described below.
   3. Run "spoolcast run --dry-run" and check the table and any [skip] warnings.
   4. Run "spoolcast run". Items already posted are skipped, so re-running is safe.
+  5. Later, "spoolcast check" compares the live posts with the queue. To change a scheduled
+     post, edit its .json, then preview with "spoolcast update <key>" and send with --write.
 
 QUEUE LAYOUT (relative to the current directory, or to $SPOOLCAST_HOME if set)
   queue/<channel>/_meta.json                   Channel settings; "targets" is required
@@ -40,6 +42,7 @@ QUEUE LAYOUT (relative to the current directory, or to $SPOOLCAST_HOME if set)
   queue/<channel>/<folder>/<video>.mp4         Or grouped in a sub-folder, where a shared
   queue/<channel>/<folder>/meta.json           meta.json also works
   queue/state.json                             Upload history. Managed by the tool; do not edit
+  queue/before-update-<time>.json              Old values saved by "update --write"
   .secrets/                                    Credentials. Never print or commit
 
   Do not rename or move a queued video after uploading: its path is its identity, and a
@@ -181,8 +184,9 @@ OUTPUT
   by publish time.
 
 EXIT CODES
-  0  Everything was read.
-  1  A flag was rejected, or something could not be read (a line says what).
+  0  Everything was read. A video "not found" on its site does not change this.
+  1  A flag was rejected, something could not be read, or a queue folder or video was
+     skipped with a "[skip]" line (a line says what).
 `;
 
 const CHECK = `spoolcast check - compare the posts on each site with the queue files
@@ -269,15 +273,19 @@ OUTPUT
   "not uploaded", or "file missing, not compared". With --write, then one result per
   changed post: "updated", "skipped", "not sent", "not confirmed" (the change was sent
   but did not read back), or "result unknown" (the request failed, so the change may or
-  may not have been made). After the last two, look with "spoolcast check".
+  may not have been made). After the last two, look with "spoolcast check". "updated
+  (but these also changed on the site: ...)" names settings that changed although the
+  queue did not ask for it.
   One post failing does not stop the rest; running again sends only what still differs.
 
 EXIT CODES
   0  Preview: every post was read, with or without changes to send.
      --write: everything that differed was changed and confirmed.
-  1  Something could not be read, failed or is not found, the key matches nothing or
-     a "[skip]" line was printed; or, with --write, a post was skipped, not sent or
-     not confirmed, or a difference remains that update does not change.
+  1  Something could not be read, failed or is not found, the key matches nothing, a
+     "[skip]" line was printed, the saved file was refused or the current values could
+     not be saved; or, with --write, a post was skipped, not sent, not confirmed or
+     "result unknown", another setting changed with it, or a difference remains that
+     update does not change.
 `;
 
 const ACCOUNTS = `spoolcast accounts - check every saved login
