@@ -14,8 +14,9 @@ test('commandArgs drops the command words', () => {
 test('list flags', () => {
   assert.deepEqual(
     parseListFlags(['--channel', 'c', '--last', '5', '--from', '2027-01-01', '--to', '2027-01-01']),
-    { channel: 'c', last: 5, from: '2027-01-01', to: '2027-01-01' },
+    { channel: 'c', last: 5, from: '2027-01-01', to: '2027-01-01', online: false },
   );
+  assert.equal(parseListFlags(['--online']).online, true);
 });
 
 test('every command rejects an unknown flag', () => {

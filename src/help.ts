@@ -11,13 +11,15 @@ const OVERVIEW = `spoolcast - upload scheduled videos from a local queue folder 
 USAGE
   spoolcast run --dry-run                      Preview the plan. Offline, changes nothing. Start here.
   spoolcast run [--force <key-or-prefix>]      LIVE: upload every queued item not yet posted
-  spoolcast list [--channel <folder>] [--last <n>] [--from <date>] [--to <date>]
+  spoolcast list [--channel <folder>] [--last <n>] [--from <date>] [--to <date>] [--online]
                                                Show queued and uploaded videos. Offline
+                                               unless --online
+  spoolcast check [<key-or-prefix>]            Compare the posts on each site with the queue
   spoolcast accounts                           Check every saved login
   spoolcast auth youtube [--name <alias>]      Authorize a YouTube channel (needs a browser)
   spoolcast auth facebook [--name <alias>] [--token <token>] [--page <page-id>]
                                                Authorize a Facebook Page
-  spoolcast help [run|list|accounts|auth]      Show help (same as <command> --help or -h)
+  spoolcast help [run|list|check|accounts|auth]      Show help (same as <command> --help or -h)
   spoolcast --version                          Print the installed version
 
 WORKFLOW
@@ -140,14 +142,17 @@ const LIST = `spoolcast list - show queued and uploaded videos
 
 USAGE
   spoolcast list [--channel <folder>] [--last <n>] [--from <YYYY-MM-DD>] [--to <YYYY-MM-DD>]
+                 [--online]
 
-  Reads queue/ only: no network, no credentials, no writes.
+  Reads queue/ only: no network, no credentials. With --online it also reads
+  .secrets/ and asks YouTube and Facebook. It never changes anything.
 
 OPTIONS
   --channel <folder>   Only this channel.
   --last <n>           Only the n most recently uploaded videos.
   --from <date>        Only publish times on or after this day.
   --to <date>          Only publish times on or before this day.
+  --online             Read each account the listed videos post to.
   -h, --help           Show this message.
 
   Days are in the computer's timezone. Unknown options are rejected.
@@ -160,9 +165,43 @@ OUTPUT
   with the title "(file missing)". A date filter leaves out videos with no known
   publish time and prints how many.
 
+  With --online, STATE of an uploaded video comes from the site: "scheduled",
+  "public", "private", "unlisted", "not found", or "not read" when the account could
+  not be read. VIEWS, LIKES (YouTube) and NOTE are added. Videos on a site that were
+  not uploaded from this queue have the item "by hand"; under --channel they are
+  those of that channel's accounts. NOTE says "file missing" and "possible copy"
+  (same title, or same first description line for Reels, twice on one account).
+  UPLOADED shows "—" for a public YouTube video with no upload record, which sorts
+  by publish time.
+
 EXIT CODES
   0  Everything was read.
   1  A flag was rejected, or something could not be read (a line says what).
+`;
+
+const CHECK = `spoolcast check - compare the posts on each site with the queue files
+
+USAGE
+  spoolcast check [<key-or-prefix>]
+
+  Reads queue/ and .secrets/ and asks YouTube and Facebook. Changes nothing.
+  <key-or-prefix> is one item key or a folder above it; without it, everything.
+
+COMPARED
+  Publish time (while not public), title (not for Reels), description (with the
+  #Shorts line on YouTube Shorts), and on YouTube tags (any order) and made for kids.
+  Trailing spaces and line-ending style are ignored. A video still private 15 minutes
+  after its publish time, or whose processing failed or has not finished, differs.
+
+OUTPUT
+  One line per video and target: "matches", "differs" (each field under it),
+  "not found" (gone from the site), "failed" (the upload failed), "not read",
+  "not uploaded", or "file missing, not compared". Then the totals.
+
+EXIT CODES
+  0  Nothing differs; "not uploaded" and "file missing, not compared" do not count.
+  1  Something differs, failed, is not found or could not be read, or the key
+     matches nothing (a line says what).
 `;
 
 const ACCOUNTS = `spoolcast accounts - check every saved login
@@ -184,7 +223,7 @@ EXIT CODES
   1  Something failed or is flagged (a line says what).
 `;
 
-const TOPICS: Record<string, string> = { run: RUN, list: LIST, accounts: ACCOUNTS, auth: AUTH };
+const TOPICS: Record<string, string> = { run: RUN, list: LIST, check: CHECK, accounts: ACCOUNTS, auth: AUTH };
 
 /** Whether the arguments ask for help, in any position (`-h`, `--help`). */
 export function wantsHelp(args: string[]): boolean {

@@ -1,11 +1,13 @@
-/** `spoolcast list`: show the queue and what was uploaded. Offline and read-only. */
+/** `spoolcast list`: show the queue and what was uploaded. Read-only; offline without --online. */
 
 import { PATHS } from './config.js';
 import { scanQueue } from './queue.js';
 import { loadState, migrateLedgerKeys } from './state.js';
 import { commandArgs, parseListFlags } from './flags.js';
 import { buildRows, renderRows, selectRows } from './listing.js';
-import { errMsg, localTimeZone } from './format.js';
+import { errMsg, localTimeZone, redact } from './format.js';
+import { addLive } from './online.js';
+import { connectSites } from './connect.js';
 
 async function main(): Promise<void> {
   const flags = parseListFlags(commandArgs(process.argv, 'list'));
@@ -23,11 +25,20 @@ async function main(): Promise<void> {
     throw new Error(`Unknown channel "${channel}". Known: ${[...known].sort().join(', ')}`);
   }
 
-  const { rows, problems } = await buildRows(scan.items, ledger, new Date());
-  const selected = selectRows(rows, flags);
+  const now = new Date();
+  let { rows, problems } = await buildRows(scan.items, ledger, now);
+  if (flags.online) {
+    // Narrowed first, so only this channel's accounts are read.
+    const shown = channel === undefined ? rows : rows.filter((r) => r.item.split('/')[0] === channel);
+    const live = await addLive(shown, ledger, await connectSites(), now);
+    rows = live.rows;
+    problems = [...problems, ...live.problems];
+  }
+  // `--channel` is already applied online, where a hand upload has no channel in its name.
+  const selected = selectRows(rows, flags.online ? { ...flags, channel: undefined } : flags);
 
   if (selected.rows.length === 0) console.log('Nothing to list.');
-  else console.log(renderRows(selected.rows, localTimeZone()));
+  else console.log(renderRows(selected.rows, localTimeZone(), flags.online));
   if (selected.unknownTime > 0) {
     console.log(`\n${selected.unknownTime} video(s) with no known publish time left out.`);
   }
@@ -37,6 +48,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((err) => {
-  console.error('list failed:', errMsg(err));
+  console.error('list failed:', redact(errMsg(err)));
   process.exit(1);
 });

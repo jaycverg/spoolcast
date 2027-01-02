@@ -9,7 +9,10 @@ import type { Ledger, LedgerEntry } from './state.js';
 import type { ListFlags } from './flags.js';
 import { errMsg, formatDateTime, formatTable } from './format.js';
 
-export type ListState = 'scheduled' | 'publish time passed' | 'posted' | 'failed' | 'not uploaded';
+export type ListState =
+  | 'scheduled' | 'publish time passed' | 'posted' | 'failed' | 'not uploaded'
+  // From the site, with --online.
+  | 'public' | 'unlisted' | 'private' | 'not found' | 'not read';
 
 export interface ListRow {
   item:       string;
@@ -19,7 +22,19 @@ export interface ListRow {
   publishAt:  Date | null;
   title:      string;
   link:       string;
+  /** The rest is filled in from the site. */
+  views?:     number | null;
+  likes?:     number | null;
+  notes?:     string[];
+  /** What `--last` counts as one video, when it is not the item. */
+  video?:     string;
+  /** The publish time is the site's, so it orders a row with no upload time. */
+  online?:    boolean;
 }
+
+/** Titles of rows that have no readable queue files. */
+export const METADATA_NOT_READ = '(metadata not read)';
+export const FILE_MISSING = '(file missing)';
 
 /**
  * One row for each item and channel target, plus every ledger entry those do not
@@ -42,7 +57,7 @@ export async function buildRows(
       ...Object.keys(ledger[key] ?? {}),
     ]);
     // Only a ledger entry without a queue item needs the file looked up.
-    const orphanTitle = item ? '' : (await videoExists(key)) ? '(metadata not read)' : '(file missing)';
+    const orphanTitle = item ? '' : (await videoExists(key)) ? METADATA_NOT_READ : FILE_MISSING;
 
     for (const target of targets) {
       const entry = ledger[key]?.[target];
@@ -56,7 +71,7 @@ export async function buildRows(
           publishAt = new Date(meta.publishAtUTC);
           isShort = meta.format === 'short';
         } catch (err) {
-          title = '(metadata not read)';
+          title = METADATA_NOT_READ;
           problems.push(`Could not read ${key} for ${target}: ${errMsg(err)}`);
         }
       }
@@ -85,44 +100,54 @@ export function selectRows(
 ): { rows: ListRow[]; unknownTime: number } {
   let selected = channel === undefined ? rows : rows.filter((r) => r.item.split('/')[0] === channel);
 
+  const videoOf = (r: ListRow): string => r.video ?? r.item;
+
   const unknown = new Set<string>();
   if (from !== undefined || to !== undefined) {
     const start = from === undefined ? -Infinity : dayStart(from, 0);
     const end = to === undefined ? Infinity : dayStart(to, 1);
     selected = selected.filter((r) => {
       if (!r.publishAt) {
-        unknown.add(r.item);
+        unknown.add(videoOf(r));
         return false;
       }
       return r.publishAt.getTime() >= start && r.publishAt.getTime() < end;
     });
   }
 
-  const uploaded = new Map<string, number>();
+  // Upload time, or the site's publish time where the site no longer tells the upload time.
+  const newestAt = new Map<string, number>();
   for (const r of selected) {
-    if (r.uploadedAt) uploaded.set(r.item, Math.max(uploaded.get(r.item) ?? 0, r.uploadedAt.getTime()));
+    const at = r.uploadedAt ?? (r.online ? r.publishAt : null);
+    if (at) newestAt.set(videoOf(r), Math.max(newestAt.get(videoOf(r)) ?? 0, at.getTime()));
   }
   if (last !== undefined) {
     const newest = new Set(
-      [...uploaded].sort((a, b) => b[1] - a[1]).slice(0, last).map(([item]) => item),
+      [...newestAt].sort((a, b) => b[1] - a[1]).slice(0, last).map(([video]) => video),
     );
-    selected = selected.filter((r) => newest.has(r.item));
+    selected = selected.filter((r) => newest.has(videoOf(r)));
   }
 
   const sorted = [...selected].sort((a, b) =>
-    (uploaded.get(b.item) ?? 0) - (uploaded.get(a.item) ?? 0)
+    (newestAt.get(videoOf(b)) ?? 0) - (newestAt.get(videoOf(a)) ?? 0)
     || a.item.localeCompare(b.item)
     || a.target.localeCompare(b.target));
   return { rows: sorted, unknownTime: unknown.size };
 }
 
 /** The table `list` prints; the header names the timezone of both times. */
-export function renderRows(rows: ListRow[], timeZone: string): string {
+export function renderRows(rows: ListRow[], timeZone: string, online = false): string {
   const time = (date: Date | null): string => (date ? formatDateTime(date) : '—');
+  const count = (value: number | null | undefined): string => (value == null ? '—' : String(value));
+  const head = ['ITEM', 'TARGET', 'STATE', `UPLOADED (${timeZone})`, `PUBLISH (${timeZone})`];
+  const site = online ? ['VIEWS', 'LIKES', 'NOTE'] : [];
   return formatTable(
-    ['ITEM', 'TARGET', 'STATE', `UPLOADED (${timeZone})`, `PUBLISH (${timeZone})`, 'TITLE', 'LINK']
-      .map((title) => ({ title })),
-    rows.map((r) => [r.item, r.target, r.state, time(r.uploadedAt), time(r.publishAt), r.title, r.link]),
+    [...head, ...site, 'TITLE', 'LINK'].map((title) => ({ title })),
+    rows.map((r) => [
+      r.item, r.target, r.state, time(r.uploadedAt), time(r.publishAt),
+      ...(online ? [count(r.views), count(r.likes), r.notes?.join(', ') ?? ''] : []),
+      r.title, r.link,
+    ]),
   );
 }
 
@@ -148,7 +173,8 @@ function dayStart(day: string, offset: number): number {
   return new Date(year, month - 1, date + offset).getTime();
 }
 
-async function videoExists(key: string): Promise<boolean> {
+/** Whether the video file behind a ledger key is still in the queue. */
+export async function videoExists(key: string): Promise<boolean> {
   for (const ext of VIDEO_EXTENSIONS) {
     for (const name of [key + ext, key + ext.toUpperCase()]) {
       if (await fs.access(path.join(PATHS.queue, name)).then(() => true, () => false)) return true;

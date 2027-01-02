@@ -17,6 +17,7 @@ export interface ListFlags {
   /** YYYY-MM-DD, both days included. */
   from?:    string;
   to?:      string;
+  online?:  boolean;
 }
 
 export function parseListFlags(args: string[]): ListFlags {
@@ -25,15 +26,17 @@ export function parseListFlags(args: string[]): ListFlags {
     last:    { type: 'string' },
     from:    { type: 'string' },
     to:      { type: 'string' },
+    online:  { type: 'boolean' },
   });
   const { channel, last, from, to } = values as Record<string, string | undefined>;
+  const online = values['online'] === true;
   if (last !== undefined && !/^[1-9]\d*$/.test(last)) {
     throw new Error(`--last must be a positive whole number (got "${last}").`);
   }
   checkDate('--from', from);
   checkDate('--to', to);
   if (from && to && from > to) throw new Error(`--from ${from} is after --to ${to}.`);
-  return { channel, last: last === undefined ? undefined : Number(last), from, to };
+  return { channel, last: last === undefined ? undefined : Number(last), from, to, online };
 }
 
 export function parseCheckFlags(args: string[]): { key?: string } {

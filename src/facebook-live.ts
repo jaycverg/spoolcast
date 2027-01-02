@@ -2,6 +2,8 @@
 
 import { FB_GRAPH_BASE } from './config.js';
 import { errMsg, redact } from './format.js';
+import type { LiveState, LiveVideo } from './diff.js';
+import type { FacebookAccount } from './tokens.js';
 
 export interface GraphOptions {
   /** Sent in the Authorization header, never in the URL. */
@@ -228,5 +230,131 @@ export async function testFacebookLogin(
     followers:      page.followers_count ?? null,
     canPost,
     dataAccessEnds: info.data_access_expires_at ? new Date(info.data_access_expires_at * 1000) : null,
+  };
+}
+
+const VIDEO_FIELDS = 'id,title,description,created_time,published,scheduled_publish_time,views,permalink_url,status';
+/** The most ids Facebook takes in one `?ids=` read. */
+const ID_BATCH = 50;
+
+interface VideoNode {
+  id:                      string;
+  title?:                  string;
+  description?:            string;
+  created_time?:           string;
+  published?:              boolean;
+  scheduled_publish_time?: string;
+  views?:                  number;
+  permalink_url?:          string;
+  status?: {
+    video_status?:     string;
+    publishing_phase?: { publish_status?: string; publish_time?: string };
+  };
+}
+
+interface ScheduledPost {
+  scheduled_publish_time?: number;
+  attachments?: { data?: Array<{ media_type?: string; target?: { id?: string } }> };
+}
+
+/**
+ * Read videos by id. An id left out of the result does not exist.
+ * @throws If Facebook refuses for any other reason.
+ */
+export async function getFacebookVideos(
+  graph: Graph,
+  account: FacebookAccount,
+  ids: string[],
+): Promise<Map<string, LiveVideo>> {
+  const schedule = await scheduledTimes(graph, account);
+  return toVideos(await readNodes(graph, account.page_token, ids), schedule);
+}
+
+/** Every published and scheduled video of the Page, plus the given ids those lists lack. */
+export async function listFacebookVideos(
+  graph: Graph,
+  account: FacebookAccount,
+  alsoIds: string[],
+): Promise<Map<string, LiveVideo>> {
+  const published = await graph.list<VideoNode>(`/${account.page_id}/videos`, {
+    token:  account.page_token,
+    params: { fields: VIDEO_FIELDS, limit: '100' },
+  });
+  const schedule = await scheduledTimes(graph, account);
+  const listed = new Set(published.map((node) => node.id));
+  const rest = [...schedule.keys(), ...alsoIds].filter((id) => !listed.has(id));
+  return toVideos([...published, ...await readNodes(graph, account.page_token, rest)], schedule);
+}
+
+/** Scheduled publish time (Unix seconds) by video id, from the Page's scheduled posts. */
+async function scheduledTimes(graph: Graph, account: FacebookAccount): Promise<Map<string, number>> {
+  const posts = await graph.list<ScheduledPost>(`/${account.page_id}/scheduled_posts`, {
+    token:  account.page_token,
+    params: { fields: 'id,scheduled_publish_time,attachments{media_type,type,target}', limit: '100' },
+  });
+  const times = new Map<string, number>();
+  for (const post of posts) {
+    for (const attachment of post.attachments?.data ?? []) {
+      const id = attachment.target?.id;
+      if (attachment.media_type === 'video' && id && post.scheduled_publish_time) {
+        times.set(id, post.scheduled_publish_time);
+      }
+    }
+  }
+  return times;
+}
+
+/** Read video nodes in batches; a refused batch is read one id at a time. */
+async function readNodes(graph: Graph, token: string, ids: string[]): Promise<VideoNode[]> {
+  const nodes: VideoNode[] = [];
+  const wanted = [...new Set(ids)];
+  for (let from = 0; from < wanted.length; from += ID_BATCH) {
+    const batch = wanted.slice(from, from + ID_BATCH);
+    try {
+      const reply = await graph.request<Record<string, VideoNode>>('/', {
+        token,
+        params: { ids: batch.join(','), fields: VIDEO_FIELDS },
+      });
+      nodes.push(...Object.values(reply));
+    } catch (err) {
+      // One missing id fails the whole batch.
+      if (!(err instanceof GraphError)) throw err;
+      for (const id of batch) {
+        try {
+          nodes.push(await graph.request<VideoNode>(`/${id}`, { token, params: { fields: VIDEO_FIELDS } }));
+        } catch (single) {
+          // Only this answer means "no such video"; anything else is a failed read.
+          if (!(single instanceof GraphError && single.code === 100 && single.subcode === 33)) throw single;
+        }
+      }
+    }
+  }
+  return nodes;
+}
+
+function toVideos(nodes: VideoNode[], schedule: Map<string, number>): Map<string, LiveVideo> {
+  return new Map(nodes.map((node) => [node.id, toVideo(node, schedule.get(node.id))]));
+}
+
+function toVideo(node: VideoNode, scheduledSecs: number | undefined): LiveVideo {
+  const phase = node.status?.publishing_phase;
+  const scheduledAt = scheduledSecs !== undefined ? new Date(scheduledSecs * 1000)
+    : node.scheduled_publish_time ? new Date(node.scheduled_publish_time) : null;
+  const state: LiveState = node.published ? 'public' : scheduledAt ? 'scheduled' : 'private';
+  const videoStatus = node.status?.video_status;
+  const link = node.permalink_url ?? `/watch/?v=${node.id}`;
+  return {
+    id:          node.id,
+    title:       node.title ?? null,
+    description: node.description ?? '',
+    tags:        [],
+    madeForKids: null,
+    state,
+    publishAt:   state === 'public' ? (phase?.publish_time ? new Date(phase.publish_time) : null) : scheduledAt,
+    uploadedAt:  node.created_time ? new Date(node.created_time) : null,
+    views:       node.views ?? null,
+    likes:       null,
+    processing:  videoStatus === 'ready' ? 'done' : videoStatus === 'error' ? 'failed' : 'pending',
+    url:         new URL(link, 'https://www.facebook.com').href,
   };
 }

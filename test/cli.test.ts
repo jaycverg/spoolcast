@@ -48,6 +48,8 @@ test('a rejected flag or unknown channel exits 1 with a line saying why', () => 
     [['list', '--nope'], /Unknown option '--nope'/],
     [['list', '--channel', 'nochan'], /Unknown channel "nochan"/],
     [['accounts', '--nope'], /Unknown option '--nope'/],
+    [['check', '--nope'], /Unknown option '--nope'/],
+    [['check', 'nochan'], /No video matches "nochan"/],
   ] as const) {
     const result = spoolcast(...args);
     assert.equal(result.status, 1, args.join(' '));
@@ -55,7 +57,8 @@ test('a rejected flag or unknown channel exits 1 with a line saying why', () => 
   }
 });
 
-test('list and accounts have their own help', () => {
+test('list, check and accounts have their own help', () => {
+  assert.match(spoolcast('check', '--help').stdout, /^spoolcast check - /);
   assert.match(spoolcast('list', '--help').stdout, /^spoolcast list - /);
   assert.match(spoolcast('accounts', '--help').stdout, /^spoolcast accounts - /);
 });

@@ -42,6 +42,10 @@ switch (command) {
     await import('./list.js');
     break;
 
+  case 'check':
+    await import('./check.js');
+    break;
+
   case 'accounts':
     await import('./accounts.js');
     break;

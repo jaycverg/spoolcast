@@ -1,6 +1,7 @@
 /** YouTube Data API access for commands that read or change what is already on the site. */
 
 import { google, type youtube_v3 } from 'googleapis';
+import type { LiveState, LiveVideo } from './diff.js';
 
 export type YouTubeClient = youtube_v3.Youtube;
 
@@ -40,3 +41,85 @@ export async function testYouTubeLogin(youtube: YouTubeClient): Promise<YouTubeC
     videos:      Number(stats?.videoCount ?? 0),
   };
 }
+
+/** A YouTube video, with the API resource: an update has to send whole parts back. */
+export interface YouTubeVideo extends LiveVideo {
+  resource: youtube_v3.Schema$Video;
+}
+
+/** The API's limit on ids in one `videos.list` and on entries in one playlist page. */
+const PAGE_SIZE = 50;
+
+/** Read videos by id. An id the reply leaves out is not on the channel. */
+export async function getYouTubeVideos(youtube: YouTubeClient, ids: string[]): Promise<Map<string, YouTubeVideo>> {
+  const videos = new Map<string, YouTubeVideo>();
+  const wanted = [...new Set(ids)];
+  for (let from = 0; from < wanted.length; from += PAGE_SIZE) {
+    const response = await youtube.videos.list({
+      part: ['snippet', 'status', 'statistics'],
+      id:   wanted.slice(from, from + PAGE_SIZE),
+    });
+    for (const resource of response.data.items ?? []) {
+      if (resource.id) videos.set(resource.id, toVideo(resource.id, resource));
+    }
+  }
+  return videos;
+}
+
+/** Every upload of the login's channel, plus the given ids its uploads list does not hold. */
+export async function listYouTubeVideos(
+  youtube: YouTubeClient,
+  alsoIds: string[],
+): Promise<Map<string, YouTubeVideo>> {
+  const response = await youtube.channels.list({ part: ['contentDetails'], mine: true });
+  const playlistId = response.data.items?.[0]?.contentDetails?.relatedPlaylists?.uploads;
+  if (!playlistId) throw new Error('This login has no YouTube channel.');
+
+  const ids: string[] = [];
+  let pageToken: string | undefined;
+  do {
+    const page = await youtube.playlistItems.list({
+      part: ['contentDetails'], playlistId, maxResults: PAGE_SIZE, pageToken,
+    });
+    for (const item of page.data.items ?? []) {
+      if (item.contentDetails?.videoId) ids.push(item.contentDetails.videoId);
+    }
+    pageToken = page.data.nextPageToken ?? undefined;
+  } while (pageToken);
+
+  return getYouTubeVideos(youtube, [...ids, ...alsoIds]);
+}
+
+function toVideo(id: string, resource: youtube_v3.Schema$Video): YouTubeVideo {
+  const { snippet, status, statistics } = resource;
+  const publishedAt = toDate(snippet?.publishedAt);
+  const scheduledAt = toDate(status?.publishAt);
+  let state: LiveState = 'private';
+  if (status?.privacyStatus === 'public') state = 'public';
+  else if (status?.privacyStatus === 'unlisted') state = 'unlisted';
+  else if (scheduledAt) state = 'scheduled';
+
+  const upload = status?.uploadStatus;
+  const reason = status?.failureReason ?? status?.rejectionReason ?? undefined;
+  return {
+    id,
+    title:       snippet?.title ?? '',
+    description: snippet?.description ?? '',
+    tags:        snippet?.tags ?? [],
+    madeForKids: status?.selfDeclaredMadeForKids ?? status?.madeForKids ?? null,
+    state,
+    // publishedAt is the upload time until the video is public, then the publish time.
+    publishAt:   state === 'public' ? publishedAt : state === 'scheduled' ? scheduledAt : null,
+    uploadedAt:  state === 'public' ? null : publishedAt,
+    views:       toCount(statistics?.viewCount),
+    likes:       toCount(statistics?.likeCount),
+    processing:  upload === 'processed' ? 'done'
+      : upload === 'failed' || upload === 'rejected' || upload === 'deleted' ? 'failed' : 'pending',
+    processingNote: reason,
+    url:         `https://www.youtube.com/watch?v=${id}`,
+    resource,
+  };
+}
+
+const toDate = (value: string | null | undefined): Date | null => (value ? new Date(value) : null);
+const toCount = (value: string | null | undefined): number | null => (value == null ? null : Number(value));
