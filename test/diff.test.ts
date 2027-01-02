@@ -2,7 +2,7 @@ import './setup.js';
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { compareVideo, type LiveVideo } from '../src/diff.js';
+import { compareVideo, lineChanges, type LiveVideo } from '../src/diff.js';
 import type { ResolvedMeta } from '../src/manifest.js';
 
 const NOW = new Date('2027-03-01T00:00:00Z');
@@ -74,4 +74,14 @@ test('a private video with no schedule and a future time differs', () => {
     compareVideo(meta(), 'youtube', live({ state: 'private', publishAt: null }), NOW).map((d) => d.site),
     ['not scheduled'],
   );
+});
+
+test('lineChanges matches lines up before comparing them', () => {
+  assert.deepEqual(lineChanges('a  \r\nb\n', 'a\nb'), []);
+  assert.deepEqual(lineChanges('a\nb\nc', 'new\na\nb\nc'), [{ to: { line: 1, text: 'new' } }]);
+  assert.deepEqual(lineChanges('a\nb\nc', 'a\nc'), [{ from: { line: 2, text: 'b' } }]);
+  assert.deepEqual(lineChanges('a\nb\nc\nd', 'a\nB\nc\nd\ne'), [
+    { from: { line: 2, text: 'b' }, to: { line: 2, text: 'B' } },
+    { to: { line: 5, text: 'e' } },
+  ]);
 });

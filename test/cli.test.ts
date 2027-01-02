@@ -170,3 +170,18 @@ test('update on a video that was never uploaded exits 0 and writes nothing', () 
   assert.match(result.stdout, /chan\/clip youtube: not uploaded/);
   assert.deepEqual(tree(home), files);
 });
+
+// With a failed entry only, no request is made.
+test('update exits 1 for a failed upload', () => {
+  const home = homeWith({
+    'queue/chan/_meta.json': { targets: ['youtube'] }, 'queue/chan/clip.mp4': '', 'queue/chan/clip.json': meta,
+    'queue/state.json': { 'chan/clip': { youtube: { status: 'failed', error: 'boom', at: '2027-01-01T00:00:00.000Z' } } },
+  });
+  const result = spawnCli(['update', 'chan'], { SPOOLCAST_HOME: home });
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stdout, /chan\/clip youtube: failed \(boom\)/);
+});
+
+test('the overview separates every usage line from its description', () => {
+  assert.match(spoolcast('--help').stdout, /\n {2}spoolcast help \[run\|list\|check\|update\|accounts\|auth\]\n +Show help/);
+});

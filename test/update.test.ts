@@ -4,12 +4,15 @@ import { fakeYouTube } from './fake-youtube.js';
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import type { youtube_v3 } from 'googleapis';
+import { google, type youtube_v3 } from 'googleapis';
 import { createGraph } from '../src/facebook-live.js';
 import { createSites } from '../src/sites.js';
+import { updateYouTubeVideo, type YouTubeVideo } from '../src/youtube-live.js';
+import { checkVideos, renderCheck } from '../src/check-report.js';
 import { scanQueue } from '../src/queue.js';
 import { refusal, restorePosts, updateFromQueue, type UpdateDeps } from '../src/update-report.js';
 import { readSaved, savePosts, type SavedPost } from '../src/saved-values.js';
@@ -186,7 +189,11 @@ test('--write saves the old values, sends whole parts and reads them back', LIMI
     { item: 'chan/clip', target: 'youtube', videoId: 'y-clip',
       values: { publishAt: new Date(LATER).toISOString(), title: 'Old title', description: 'Line one\nOld line', tags: ['a'] } },
   ]);
-  assert.ok(w.text().includes(`To put them back: spoolcast update --restore ${file} --write`), w.text());
+  // The printed command only previews; the words after it say how to restore.
+  assert.ok(w.out.includes(`To put them back, preview first: spoolcast update --restore ${file}`), w.text());
+  assert.ok(w.out.includes('then run the same command with --write added.'), w.text());
+  assert.doesNotMatch(w.text(), /also holds/);
+  assert.deepEqual(w.youtube.updateOptions, [{ retry: false }]);
   assert.match(w.text(), /chan\/clip facebook: updated\nchan\/clip youtube: updated\n\n2 updated$/);
   assert.doesNotMatch(w.text() + fs.readFileSync(file!, 'utf8'), /fb-page-token|yt-refresh-token/);
 });
@@ -367,7 +374,9 @@ test('a failed request says the result is unknown, and a rerun sends only what s
   stale(w);
   w.fail.post = 'f-clip';
   assert.equal((await update(w, true)).ok, false);
-  assert.match(w.text(), /facebook: result unknown \(the change was sent and the request failed: Facebook: Not allowed for \[redacted\] \(code 200\)\)/);
+  assert.match(w.text(), /facebook: result unknown \(the request failed, so the change may or may not have been made: Facebook: Not allowed for \[redacted\] \(code 200\)\)/);
+  assert.match(w.text(), /it is not known whether they changed\. [^\n]*\n {2}chan\/clip facebook\n/);
+  assert.doesNotMatch(w.text(), /which were not changed/);
   assert.doesNotMatch(w.text(), /fb-page-token|nothing was/i);
   assert.match(w.text(), /youtube: updated/);
 
@@ -405,16 +414,157 @@ test('another setting changing with the update is reported', LIMIT, async () => 
   assert.match(w.text(), /youtube: updated \(but these also changed on the site: title, embeddable\)/);
 });
 
+/** A preview succeeds and `--write` does not, and neither saves nor sends anything. */
+async function leftAsIs(w: World, note: RegExp, key = 'chan/clip') {
+  assert.equal((await update(w, false, key)).ok, true, w.text());
+  assert.match(w.text(), note);
+  assert.doesNotMatch(w.text(), /no changes|Add --write/);
+  w.out.length = 0;
+  assert.equal((await update(w, true, key)).ok, false, w.text());
+  assert.match(w.text(), note);
+  assert.equal(w.writes(), 0);
+  assert.deepEqual(w.saved(), []);
+}
+
 test('a Facebook title and made for kids are reported and never sent', LIMIT, async () => {
   const w = world();
   w.fb['f-clip']!.title = 'Old title';
   w.yt['y-clip']!.status!.selfDeclaredMadeForKids = true;
-  assert.equal((await update(w, false)).ok, true);
-  assert.match(w.text(), /facebook: no changes\n {2}the title differs and cannot be changed here on Facebook/);
-  assert.match(w.text(), /youtube: no changes\n {2}made for kids differs/);
-  assert.equal((await update(w, true)).ok, false);
+  await leftAsIs(w, /facebook: differs, left as is\n {2}the title differs and cannot be changed here on Facebook\nchan\/clip youtube: differs, left as is\n {2}made for kids differs[^\n]*\n\n2 differs, left as is$/);
+});
+
+test('a post still private after its publish time is reported, not called unchanged', LIMIT, async () => {
+  const w = world();
+  w.clock.now = minutes(20, new Date(DUE));
+  delete w.yt['y-clip']!.status!.publishAt;
+  await leftAsIs(w, /youtube: differs, left as is\n {2}it should be public since 2027-03-05 08:00 but is still private, which update does not change; look on the site/);
+  assert.match(w.text(), /facebook: differs, left as is\n {2}it should be public since 2027-03-05 08:00 but is still scheduled,/);
+});
+
+test('processing that failed or is not finished is reported', LIMIT, async () => {
+  const cases: Array<[object, RegExp]> = [
+    [{ uploadStatus: 'failed', failureReason: 'codec' }, /youtube: differs, left as is\n {2}processing is failed \(codec\), which update does not change; look on the site/],
+    [{ uploadStatus: 'uploaded' }, /youtube: differs, left as is\n {2}processing is not finished, which/],
+  ];
+  for (const [status, note] of cases) {
+    const w = world({ 'chan/clip': { youtube: posted('y-clip') } });
+    Object.assign(w.yt['y-clip']!.status!, status);
+    const ledger: Ledger = { 'chan/clip': { youtube: posted('y-clip') } };
+    assert.equal((await update(w, false, 'chan/clip', ledger)).ok, true);
+    assert.match(w.text(), note);
+    w.out.length = 0;
+    assert.equal((await update(w, true, 'chan/clip', ledger)).ok, false);
+    assert.equal(w.writes(), 0);
+  }
+});
+
+test('every changed line of a long description is shown, and an inserted one moves no other', LIMIT, async () => {
+  const w = world();
+  w.fb['f-clip']!.description = 'Line one\nLine two';
+  w.yt['y-clip']!.snippet!.description = 'Added on the site\nLine one\nOld line';
+  w.yt['y-short']!.snippet!.description = 'Line one\nLine two';
+  await update(w, false);
+  assert.match(w.text(), /youtube: would change\n {2}description, line 1 removed: "Added on the site"\n {2}description, line 3 \(new line 2\): "Old line" → "Line two"\n\n/);
+  w.out.length = 0;
+  await update(w, false, 'tube/short');
+  assert.match(w.text(), /would change\n {2}description, new line 3 added: ""\n {2}description, new line 4 added: "#Shorts"\n\n/);
+});
+
+test('check shows the first differing line and says how many more differ', LIMIT, async () => {
+  const w = world();
+  w.yt['y-clip']!.snippet!.description = 'Line one\nOld line\nExtra';
+  w.fb['f-clip']!.description = 'Line one\nOld line';
+  w.yt['y-short']!.snippet!.description = 'Line one\nLine two';
+  const { lines } = await checkVideos(await items(), LEDGER, w.deps.sites, NOW);
+  const text = renderCheck(lines);
+  assert.match(text, /chan\/clip youtube: differs\n {2}description, line 2: queue "Line two" \| site "Old line" \(1 more line differs\)\n/);
+  assert.match(text, /chan\/clip facebook: differs\n {2}description, line 2: queue "Line two" \| site "Old line"\n/);
+  assert.match(text, /tube\/short youtube: differs\n {2}description, line 3: queue "" \| site \(none\) \(1 more line differs\)/);
+});
+
+test('a saved post that was not changed is named, since restoring would touch it', LIMIT, async () => {
+  const w = world();
+  stale(w);
+  w.hooks.onSaved = () => { w.yt['y-clip']!.snippet!.title = 'Typed on the site'; };
+  await update(w, true);
+  assert.match(w.text(), /which were not changed\. [^\n]*\n {2}chan\/clip youtube\n\n1 updated; 1 skipped$/);
+  assert.doesNotMatch(w.text(), /not known whether/);
+});
+
+test('a YouTube update is sent once, even when the library would retry it', LIMIT, async () => {
+  let sent = 0;
+  const client = google.youtube({
+    version: 'v3',
+    adapter: async (config: object) => {
+      sent++;
+      return { config, status: 503, statusText: 'Unavailable', headers: {}, data: {}, request: { responseURL: '' } };
+    },
+  } as never);
+  const video = { id: 'y-clip', resource: resource() } as YouTubeVideo;
+  await assert.rejects(updateYouTubeVideo(client, video, { title: 'New' }));
+  assert.equal(sent, 1);
+});
+
+test('values that could not be restored from stop the update before anything is sent', LIMIT, async () => {
+  const ledger: Ledger = { 'chan/clip': { youtube: posted('y-clip') }, 'chan/other': { youtube: posted('y-clip') } };
+  const w = world(ledger);
+  stale(w);
+  await assert.rejects(update(w, true, 'chan', ledger),
+    /so nothing was sent: Not a saved file of update.*appear twice \(chan\/other youtube\)/);
   assert.equal(w.writes(), 0);
   assert.deepEqual(w.saved(), []);
+});
+
+test('a save that fails part way leaves no file behind', LIMIT, async (t) => {
+  const w = world();
+  stale(w);
+  t.mock.method(fsp, 'rename', async () => { throw new Error('disk full'); });
+  await assert.rejects(update(w, true), /so nothing was sent: disk full/);
+  assert.equal(w.writes(), 0);
+  assert.deepEqual(w.saved(), []);
+});
+
+test('a Facebook post that goes public during the update is not plainly updated', LIMIT, async () => {
+  const w = world();
+  w.fb['f-clip']!.description = 'Old';
+  const send = w.deps.sites.update;
+  w.deps.sites.update = async (...args) => { await send(...args); w.fb['f-clip']!.published = true; };
+  assert.equal((await update(w, true)).ok, false);
+  assert.match(w.text(), /facebook: updated \(but these also changed on the site: publish time, state\)/);
+});
+
+test("YouTube's own made-for-kids value changing is reported", LIMIT, async () => {
+  const w = world();
+  w.yt['y-clip']!.snippet!.description = 'Old';
+  const send = w.deps.sites.update;
+  w.deps.sites.update = async (...args) => { await send(...args); w.yt['y-clip']!.status!.madeForKids = true; };
+  assert.equal((await update(w, true)).ok, false);
+  assert.match(w.text(), /youtube: updated \(but these also changed on the site: YouTube's own made for kids\)/);
+});
+
+test('a video the read-back does not find is not confirmed', LIMIT, async () => {
+  const w = world();
+  w.fb['f-clip']!.description = 'Old';
+  const send = w.deps.sites.update;
+  w.deps.sites.update = async (...args) => { await send(...args); delete w.fb['f-clip']; };
+  assert.equal((await update(w, true)).ok, false);
+  assert.match(w.text(), /facebook: not confirmed \(the change was sent, but the video was not found\)/);
+});
+
+test('--restore says why an account could not be used or read', LIMIT, async () => {
+  const w = world();
+  const file = await savePosts(w.saveDir, [
+    { item: 'chan/clip', target: 'youtube:gone', videoId: 'y-clip', values: { title: 'T' } },
+    { item: 'chan/clip', target: 'facebook', videoId: 'f-clip', values: { description: 'T' } },
+  ], NOW);
+  w.fail.read = 'f-clip';
+  const { ok, problems } = await restore(w, file, true);
+  assert.equal(ok, false);
+  assert.equal(problems.length, 2, problems.join('\n'));
+  assert.match(problems[0]!, /^could not read youtube:gone: .*gone/);
+  assert.match(problems[1]!, /^could not read facebook:page: Facebook: Try again/);
+  assert.match(w.text(), /chan\/clip youtube:gone: not read\nchan\/clip facebook: not read/);
+  assert.equal(w.writes(), 0);
 });
 
 test('failed and missing posts fail the command and get no request; never uploaded does not', LIMIT, async () => {

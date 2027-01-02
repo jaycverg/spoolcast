@@ -23,7 +23,8 @@ USAGE
   spoolcast auth youtube [--name <alias>]      Authorize a YouTube channel (needs a browser)
   spoolcast auth facebook [--name <alias>] [--token <token>] [--page <page-id>]
                                                Authorize a Facebook Page
-  spoolcast help [run|list|check|update|accounts|auth]Show help (same as <command> --help or -h)
+  spoolcast help [run|list|check|update|accounts|auth]
+                                               Show help (same as <command> --help or -h)
   spoolcast --version                          Print the installed version
 
 WORKFLOW
@@ -197,6 +198,8 @@ COMPARED
   #Shorts line on YouTube Shorts), and on YouTube tags (any order) and made for kids.
   Trailing spaces and line-ending style are ignored. A video still private 15 minutes
   after its publish time, or whose processing failed or has not finished, differs.
+  A long description is shown at its first line that differs, with the number of
+  other lines that do.
 
 OUTPUT
   One line per video and target: "matches", "differs" (each field under it),
@@ -229,7 +232,10 @@ OPTIONS
 CHANGED
   Publish time and description on both sites; title and tags on YouTube. Facebook
   titles, made for kids, category, format, playlist and thumbnail are never changed:
-  change those on the site. A made-for-kids or Facebook title difference is reported.
+  change those on the site. A difference in made for kids or a Facebook title, a post
+  still private 15 minutes after its publish time, and processing that failed or has
+  not finished are reported and left as they are.
+  A long description is shown as every line that changes, old -> new.
   The YouTube description of a Short keeps its #Shorts line. No subscriber is notified.
 
 SKIPPED
@@ -240,8 +246,11 @@ SKIPPED
 
 SAFETY
   Before the first change, --write saves the current values of everything it will
-  change to queue/before-update-<time>.json and prints the command that restores
-  them. No earlier saved file is overwritten. If the save fails, nothing is sent.
+  change to queue/before-update-<time>.json and prints the command that previews
+  restoring them; add --write to restore. No earlier saved file is overwritten. If
+  the save fails, or the file could not be restored from, nothing is sent. Restoring
+  covers every post in the file, so the ones that were not changed, or may not have
+  been, are named after the run.
   Each post is read again just before it changes, and read back afterwards for up to
   60 seconds.
 
@@ -252,11 +261,12 @@ RESTORE
 
 OUTPUT
   Each video and target: "no changes", "would change" or "to change" (each field under
-  it), "would be skipped" or "skipped", "not found", "failed" (the upload failed),
-  "not read", "not uploaded", or "file missing, not compared". With --write, then one
-  result per changed post: "updated", "skipped", "not sent", "not confirmed" (the
-  change was sent but did not read back), or "result unknown" (the change was sent and
-  the request failed). After the last two, look with "spoolcast check".
+  it), "would be skipped" or "skipped", "differs, left as is" (only in ways update does
+  not change; each is listed), "not found", "failed" (the upload failed), "not read",
+  "not uploaded", or "file missing, not compared". With --write, then one result per
+  changed post: "updated", "skipped", "not sent", "not confirmed" (the change was sent
+  but did not read back), or "result unknown" (the request failed, so the change may or
+  may not have been made). After the last two, look with "spoolcast check".
   One post failing does not stop the rest; running again sends only what still differs.
 
 EXIT CODES

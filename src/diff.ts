@@ -74,6 +74,67 @@ export function firstLine(text: string): string {
   return text.trim().split(/\r\n?|\n/)[0]!.trim();
 }
 
+/** A line of one text that the other does not have in that place. At least one side is set. */
+export interface LineChange {
+  /** In the first text, numbered from 1. */
+  from?: { line: number; text: string };
+  /** In the second. */
+  to?:   { line: number; text: string };
+}
+
+/**
+ * Every line that differs between two texts, ignoring what `sameText` ignores. Lines
+ * are matched up first, so one that was inserted or removed does not make the later
+ * ones differ.
+ */
+export function lineChanges(a: string, b: string): LineChange[] {
+  const [from, to] = [normalizeText(a).split('\n'), normalizeText(b).split('\n')];
+  // common[i][j]: how many lines from[i..] and to[j..] can be matched up.
+  const common = Array.from({ length: from.length + 1 }, () => new Array<number>(to.length + 1).fill(0));
+  for (let i = from.length - 1; i >= 0; i--) {
+    for (let j = to.length - 1; j >= 0; j--) {
+      common[i]![j] = from[i] === to[j]
+        ? common[i + 1]![j + 1]! + 1
+        : Math.max(common[i + 1]![j]!, common[i]![j + 1]!);
+    }
+  }
+
+  const changes: LineChange[] = [];
+  let [i, j] = [0, 0];
+  let removed: number[] = [];
+  let added: number[] = [];
+  // Between two matched lines, removed and added ones are paired as replacements.
+  const flush = (): void => {
+    for (let n = 0; n < Math.max(removed.length, added.length); n++) {
+      const [x, y] = [removed[n], added[n]];
+      changes.push({
+        ...(x === undefined ? {} : { from: { line: x + 1, text: from[x]! } }),
+        ...(y === undefined ? {} : { to: { line: y + 1, text: to[y]! } }),
+      });
+    }
+    removed = [];
+    added = [];
+  };
+  while (i < from.length || j < to.length) {
+    if (i < from.length && j < to.length && from[i] === to[j]) {
+      flush();
+      i++;
+      j++;
+    } else if (j >= to.length || (i < from.length && common[i + 1]![j]! >= common[i]![j + 1]!)) {
+      removed.push(i++);
+    } else {
+      added.push(j++);
+    }
+  }
+  flush();
+  return changes;
+}
+
+/** Whether either text has more than one line, so that differences are shown by line. */
+export function isMultiline(a: string, b: string): boolean {
+  return /[\r\n]/.test(a) || /[\r\n]/.test(b);
+}
+
 /** Every way the live video differs from what the queue says for this target. */
 export function compareVideo(
   meta: ResolvedMeta,

@@ -9,6 +9,8 @@ export interface FakeYouTube {
   reads:  string[][];
   /** The request of each `videos.update` call. */
   updates: Array<{ part: string[]; requestBody: youtube_v3.Schema$Video }>;
+  /** The request options of each `videos.update` call. */
+  updateOptions: unknown[];
 }
 
 /** `uploads` are the pages of the uploads playlist; `videos` is what exists, by id. */
@@ -18,6 +20,7 @@ export function fakeYouTube(
 ): FakeYouTube {
   const reads: string[][] = [];
   const updates: FakeYouTube['updates'] = [];
+  const updateOptions: unknown[] = [];
   const client = {
     channels: {
       list: async () => ({ data: { items: [{ contentDetails: { relatedPlaylists: { uploads: 'UU1' } } }] } }),
@@ -37,7 +40,8 @@ export function fakeYouTube(
         return { data: { items: id.filter((i) => videos[i]).map((i) => structuredClone({ id: i, ...videos[i] })) } };
       },
       // Like the API, a sent part is replaced: what the request leaves out is gone.
-      update: async ({ part, requestBody }: FakeYouTube['updates'][number]) => {
+      update: async ({ part, requestBody }: FakeYouTube['updates'][number], options?: unknown) => {
+        updateOptions.push(options);
         updates.push(structuredClone({ part, requestBody }));
         const video = videos[requestBody.id!] as Record<string, Record<string, unknown>>;
         for (const name of part) {
@@ -49,5 +53,5 @@ export function fakeYouTube(
       },
     },
   } as unknown as YouTubeClient;
-  return { client, reads, updates };
+  return { client, reads, updates, updateOptions };
 }

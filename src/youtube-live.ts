@@ -95,7 +95,8 @@ export async function updateYouTubeVideo(
     part.push('status');
     requestBody.status = { ...present(video.resource.status, STATUS_FIELDS), privacyStatus: 'private', publishAt };
   }
-  await youtube.videos.update({ part, requestBody });
+  // No retries: the library resends a PUT, which would apply it later without a fresh check.
+  await youtube.videos.update({ part, requestBody }, { retry: false });
 }
 
 /** The listed fields the resource has; none is made up. */

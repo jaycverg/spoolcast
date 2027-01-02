@@ -4,7 +4,7 @@ import { parseTarget, resolveMeta, type ResolvedMeta, type Target } from './mani
 import { matchesKey, type QueuedItem } from './queue.js';
 import type { Ledger } from './state.js';
 import type { Sites } from './sites.js';
-import { compareVideo, type Difference, type LiveVideo } from './diff.js';
+import { compareVideo, isMultiline, lineChanges, type Difference, type LineChange, type LiveVideo } from './diff.js';
 import { videoExists } from './listing.js';
 import { errMsg, redact } from './format.js';
 
@@ -151,26 +151,14 @@ export function renderCheck(lines: CheckLine[]): string {
   return out.join('\n');
 }
 
-/** Long texts are shown at their first line that differs. */
+/** One line for one difference: a long text is shown at its first line that differs. */
 function describe({ field, queue, site }: Difference): string {
-  const { line, left, right } = firstDifference(queue, site);
-  return `${field}${line ? `, line ${line}` : ''}: queue ${left} | site ${right}`;
-}
-
-/**
- * Two texts quoted for one line of output. Texts of several lines are cut to the
- * first line that differs, whose number is `line`.
- */
-export function firstDifference(a: string, b: string): { line?: number; left: string; right: string } {
-  const [ours, theirs] = [a.split(/\r\n?|\n/), b.split(/\r\n?|\n/)];
-  if (ours.length === 1 && theirs.length === 1) return { left: quote(a), right: quote(b) };
-  let at = 0;
-  while (at < ours.length - 1 && at < theirs.length - 1 && ours[at]!.trimEnd() === theirs[at]!.trimEnd()) at++;
-  const same = ours[at]!.trimEnd() === theirs[at]!.trimEnd();
-  // Equal up to the shorter text's end: show what the longer one adds.
-  const shown = same ? at + 1 : at;
-  const line = (lines: string[]): string => (lines[shown] === undefined ? '(ends)' : quote(lines[shown]));
-  return { line: shown + 1, left: line(ours), right: line(theirs) };
+  if (!isMultiline(queue, site)) return `${field}: queue ${quote(queue)} | site ${quote(site)}`;
+  const [first, ...rest] = lineChanges(queue, site);
+  const text = (side: LineChange['from']): string => (side === undefined ? '(none)' : quote(side.text));
+  const more = rest.length === 0 ? ''
+    : ` (${rest.length} more ${rest.length === 1 ? 'line differs' : 'lines differ'})`;
+  return `${field}, line ${(first!.from ?? first!.to)!.line}: queue ${text(first!.from)} | site ${text(first!.to)}${more}`;
 }
 
 const quote = (text: string): string => JSON.stringify(text);

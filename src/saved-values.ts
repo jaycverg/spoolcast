@@ -27,6 +27,7 @@ const FIELDS: Record<Platform, readonly EditableField[]> = {
 /**
  * Write a new `before-update-<time>.json` in `dir`, never replacing an earlier one,
  * and return its path.
+ * @throws If it cannot be written, or `readSaved` would refuse it. No file is left.
  */
 export async function savePosts(dir: string, posts: SavedPost[], now: Date): Promise<string> {
   const body = JSON.stringify({ kind: KIND, version: VERSION, savedAt: now.toISOString(), posts }, null, 2) + '\n';
@@ -35,6 +36,8 @@ export async function savePosts(dir: string, posts: SavedPost[], now: Date): Pro
   try {
     await fs.writeFile(tmp, body, 'utf8');
     await fs.rename(tmp, file);
+    // What a restore would refuse is not a way back.
+    await readSaved(file);
   } catch (err) {
     await Promise.all([tmp, file].map((made) => fs.rm(made, { force: true })));
     throw err;
@@ -91,7 +94,7 @@ export async function readSaved(file: string): Promise<SavedPost[]> {
     } catch (err) {
       return bad(errMsg(err));
     }
-    if (seen.has(`${target} ${videoId}`)) return bad('the same video and target appear twice');
+    if (seen.has(`${target} ${videoId}`)) return bad(`the same video and target appear twice (${item} ${target})`);
     seen.add(`${target} ${videoId}`);
     if (!isObject(values) || Object.keys(values).length === 0) return bad('"values" is empty or missing');
     for (const [field, value] of Object.entries(values)) {

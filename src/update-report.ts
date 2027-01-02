@@ -10,10 +10,10 @@ import type { QueuedItem } from './queue.js';
 import type { Ledger } from './state.js';
 import type { Sites } from './sites.js';
 import {
-  compareVideo, queueDescription, sameTags, sameText,
-  type EditableField, type EditableValues, type LiveVideo,
+  compareVideo, isMultiline, lineChanges, queueDescription, sameTags, sameText,
+  type Difference, type EditableField, type EditableValues, type LiveVideo,
 } from './diff.js';
-import { firstDifference, readPosts, type CheckLine } from './check-report.js';
+import { readPosts, type CheckLine } from './check-report.js';
 import { SNIPPET_FIELDS, STATUS_FIELDS, type YouTubeVideo } from './youtube-live.js';
 import { savePosts, type SavedPost } from './saved-values.js';
 import { errMsg, formatDateTime } from './format.js';
@@ -151,11 +151,13 @@ async function carryOut(entries: Entry[], write: boolean, deps: UpdateDeps): Pro
     }
     const fields = keys(post.to);
     const refused = fields.length > 0 ? refusal(post.video, post.to, post.platform, deps.now()) : undefined;
-    const status = fields.length === 0 ? 'no changes'
+    const status = fields.length === 0 ? (post.notes.length > 0 ? 'differs, left as is' : 'no changes')
       : refused ? (write ? 'skipped' : 'would be skipped')
         : write ? 'to change' : 'would change';
     print(`${item} ${target}: ${status}${refused ? ` (${refused})` : ''}`);
-    for (const field of fields) print(`  ${describeChange(field, liveValue(post.video, field), post.to[field])}`);
+    for (const field of fields) {
+      for (const change of describeChange(field, liveValue(post.video, field), post.to[field])) print(`  ${change}`);
+    }
     for (const note of post.notes) print(`  ${note}`);
     if (write && (refused || post.notes.length > 0)) ok = false;
     // A post to be sent is counted by its result.
@@ -168,18 +170,34 @@ async function carryOut(entries: Entry[], write: boolean, deps: UpdateDeps): Pro
 
   if (pending.length > 0) {
     await save(pending.map(({ item, target, post, before }) => ({ item, target, videoId: post.videoId, values: before })), deps);
+    const unchanged: string[] = [];
+    const unknown: string[] = [];
     for (const { item, target, post, before } of pending) {
       const { status, detail } = await send(post, before, deps);
       print(`${item} ${target}: ${status}${detail ? ` (${detail})` : ''}`);
       count(status);
       if (status !== 'updated' || detail) ok = false;
+      if (status === 'skipped' || status === 'not sent') unchanged.push(`${item} ${target}`);
+      else if (status !== 'updated') unknown.push(`${item} ${target}`);
     }
+    warnAboutRestore('The saved file also holds these, which were not changed. Restoring it would set them to '
+      + 'the saved values too, over anything edited on the site since:', unchanged, print);
+    warnAboutRestore('The saved file also holds these, and it is not known whether they changed. Restoring it '
+      + 'would set them to the saved values too:', unknown, print);
   }
 
   print('');
   print([...counts].map(([status, n]) => `${n} ${status}`).join('; '));
   if (!write && counts.has('would change')) print('Nothing was changed. Add --write to send the changes.');
   return ok;
+}
+
+/** Name saved posts that a restore would touch although this run may not have changed them. */
+function warnAboutRestore(heading: string, posts: string[], print: UpdateDeps['print']): void {
+  if (posts.length === 0) return;
+  print('');
+  print(heading);
+  for (const post of posts) print(`  ${post}`);
 }
 
 async function save(posts: SavedPost[], deps: UpdateDeps): Promise<void> {
@@ -191,7 +209,8 @@ async function save(posts: SavedPost[], deps: UpdateDeps): Promise<void> {
   }
   deps.print('');
   deps.print(`Saved the current values to ${file}`);
-  deps.print(`To put them back: spoolcast update --restore ${shellWord(file)} --write`);
+  deps.print(`To put them back, preview first: spoolcast update --restore ${shellWord(file)}`);
+  deps.print('then run the same command with --write added.');
   deps.print('');
 }
 
@@ -219,7 +238,7 @@ async function send(post: Post, before: EditableValues, deps: UpdateDeps): Promi
   try {
     await deps.sites.update(account, fresh, to);
   } catch (err) {
-    return { status: 'result unknown', detail: `the change was sent and the request failed: ${errMsg(err)}` };
+    return { status: 'result unknown', detail: `the request failed, so the change may or may not have been made: ${errMsg(err)}` };
   }
 
   let waiting = 'it was not read back';
@@ -272,13 +291,38 @@ function changes(
 ): { to: EditableValues; notes: string[] } {
   const to: EditableValues = {};
   const notes: string[] = [];
-  for (const { field } of compareVideo(meta, platform, video, now)) {
-    if (field === 'publish time') to.publishAt = meta.publishAtUTC;
-    else if (field === 'description') to.description = queueDescription(meta, platform);
-    else if (field === 'tags') to.tags = meta.tags;
-    else if (field === 'title' && platform === 'youtube') to.title = meta.title;
-    else if (field === 'title') notes.push('the title differs and cannot be changed here on Facebook');
-    else if (field === 'made for kids') notes.push('made for kids differs and is not changed here; change it on the site');
+  for (const difference of compareVideo(meta, platform, video, now)) {
+    const field: Difference['field'] = difference.field;
+    switch (field) {
+      case 'publish time':
+        to.publishAt = meta.publishAtUTC;
+        break;
+      case 'description':
+        to.description = queueDescription(meta, platform);
+        break;
+      case 'tags':
+        to.tags = meta.tags;
+        break;
+      case 'title':
+        if (platform === 'youtube') to.title = meta.title;
+        else notes.push('the title differs and cannot be changed here on Facebook');
+        break;
+      case 'made for kids':
+        notes.push('made for kids differs and is not changed here; change it on the site');
+        break;
+      case 'processing':
+        notes.push(`processing is ${difference.site}, which update does not change; look on the site`);
+        break;
+      case 'state':
+        notes.push(`it should be ${difference.queue} but is ${difference.site}, which update does not change; `
+          + 'look on the site');
+        break;
+      default: {
+        // A new comparison field does not compile until it is handled here.
+        const unhandled: never = field;
+        throw new Error(`Unhandled difference: ${String(unhandled)}`);
+      }
+    }
   }
   return { to, notes };
 }
@@ -291,6 +335,9 @@ function otherChanges(before: LiveVideo, after: LiveVideo, changed: EditableValu
     .map(label);
   if (before.state !== after.state) names.push('state');
   if (before.madeForKids !== after.madeForKids) names.push('made for kids');
+  // YouTube's own verdict, which the channel's declared value hides in `madeForKids`.
+  const verdict = (video: LiveVideo): unknown => (video as Partial<YouTubeVideo>).resource?.status?.madeForKids;
+  if (verdict(before) !== verdict(after)) names.push("YouTube's own made for kids");
 
   // Settings a YouTube update resends, which only its resource shows.
   const parts = [['snippet', SNIPPET_FIELDS], ['status', STATUS_FIELDS]] as const;
@@ -318,15 +365,23 @@ function sameValue(field: EditableField, a: any, b: any): boolean {
   return sameText(a, b);
 }
 
-function describeChange(field: EditableField, from: any, to: any): string {
+/** The lines showing how one field changes: every line that does, for a long text. */
+function describeChange(field: EditableField, from: any, to: any): string[] {
   if (field === 'publishAt') {
     const [old, next] = [from ? formatDateTime(new Date(from)) : 'not scheduled', formatDateTime(new Date(to))];
     // Minutes can read alike while the seconds differ.
-    return old === next ? `publish time: ${from} → ${to}` : `publish time: ${old} → ${next}`;
+    return [old === next ? `publish time: ${from} → ${to}` : `publish time: ${old} → ${next}`];
   }
   const text = (value: any): string => (field === 'tags' ? value.join(', ') : value);
-  const { line, left, right } = firstDifference(text(from), text(to));
-  return `${field}${line ? `, line ${line}` : ''}: ${left} → ${right}`;
+  const [old, next] = [text(from), text(to)];
+  const quote = (value: string): string => JSON.stringify(value);
+  if (!isMultiline(old, next)) return [`${field}: ${quote(old)} → ${quote(next)}`];
+  return lineChanges(old, next).map(({ from: was, to: now }) => {
+    if (!now) return `${field}, line ${was!.line} removed: ${quote(was!.text)}`;
+    if (!was) return `${field}, new line ${now.line} added: ${quote(now.text)}`;
+    const moved = was.line === now.line ? '' : ` (new line ${now.line})`;
+    return `${field}, line ${was.line}${moved}: ${quote(was.text)} → ${quote(now.text)}`;
+  });
 }
 
 /** The meta files whose values differ from the saved ones. */
