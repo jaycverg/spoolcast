@@ -6,7 +6,7 @@ See `README.md` for full user-facing docs; this file is the engineering contract
 ## What this is
 
 A standalone Node/TypeScript CLI that uploads **scheduled** videos to YouTube channels and
-Facebook Pages from a `queue/` organised **by channel**: `queue/<channel>/<video>/`. The
+Facebook Pages (and lists, checks and changes them afterwards) from a `queue/` organised **by channel**: `queue/<channel>/<video>/`. The
 channel folder's `_meta.json` (preferred, or `meta.json` for backward compat) declares the
 upload `targets` once (plus optional shared defaults/overrides); each child video folder
 inherits them. Manual run (`spoolcast run`).
@@ -19,49 +19,74 @@ workspace. It should remain copy-paste relocatable into its own repo.
 ## Toolchain
 
 - **Node ≥ 20** (developed on v24). ESM only (`"type": "module"`).
-- **TypeScript**, run directly with **`tsx`** — there is no build step for normal use.
+- **TypeScript**, run directly with **`tsx`** from source; `npm run build` emits `dist/` for the
+  installed `spoolcast` binary.
 - Relative imports use the **`.js` extension** (NodeNext ESM resolution), even though the
   files are `.ts`. Keep this convention — `import { x } from './config.js'`.
-- `tsconfig`: `strict: true`, `noEmit: true`, target ES2022, module/resolution NodeNext.
+- `tsconfig`: `strict: true`, target ES2022, module/resolution NodeNext, `src/` → `dist/`.
+  `tsconfig.test.json` adds `test/` to the type check (no output).
 
 ## Commands
 
 ```bash
 npm install
-npm run typecheck                       # tsc --noEmit — must stay clean
+npm run typecheck                       # src/ and test/ — must stay clean
+npm test                                # node:test via tsx; no network, temporary folders
+npm run build                           # emit dist/
 spoolcast run --dry-run                  # offline plan; no tokens, no network
 spoolcast run                               # live upload
 spoolcast run --force <key-or-prefix>    # re-post ledgered items; exact item key or a path prefix
+spoolcast list [--online]                   # queued and uploaded videos; offline without --online
+spoolcast check [<key-or-prefix>]           # live posts vs queue; reads only
+spoolcast update <key-or-prefix>            # preview; --write changes LIVE posts
+spoolcast update --restore <saved-file>     # preview; --write puts saved values back
+spoolcast accounts                          # test every saved login
 spoolcast auth youtube                     # one-time OAuth
 spoolcast auth facebook                    # one-time FB token exchange (paste token at prompt)
 spoolcast auth facebook --token <t>     # non-interactive 
 ```
 
-**Always run `npm run typecheck` after edits.** There is no test suite (see below), so the
-type checker plus an offline `--dry-run` are the verification gates. Don't claim a change works
-without running both.
+**Always run `npm run typecheck` and `npm test` after edits**, and an offline `run --dry-run`.
+Don't claim a change works without them.
 
 ## Architecture (single responsibility per module)
 
 | File | Responsibility | Don't put here |
 |------|----------------|----------------|
 | `src/help.ts` | Help text per command. Update it whenever a flag, metadata field, output line or exit code changes. | Flag parsing for commands. |
-| `src/config.ts` | All paths, scopes, Graph API version, schedule-window constants, accepted video extensions (`VIDEO_EXTENSIONS`). | Logic. |
+| `src/config.ts` | All paths, scopes, Graph API version, schedule-window and `update` timing constants, accepted video extensions (`VIDEO_EXTENSIONS`). | Logic. |
 | `src/video.ts` | List **all** video files in a folder by extension (`listVideoFiles`, regardless of stem — a folder may hold several); resolve a single video's meta file as `<video-stem>.json` (preferred) or the shared sibling `meta.json` (`resolveMetaForVideo`, named wins); derive MIME from extension (`videoMimeType`). | Probing, upload logic. |
 | `src/tokens.ts` | Keyed token store (N accounts/platform); account resolution (`getYouTubeAccount`/`getFacebookAccount`); legacy-shape migration; reads `google-client.json` / FB app creds. **Atomic writes.** | Upload logic. |
 | `src/state.ts` | Ledger I/O + `isPosted`/`markPosted`/`markFailed`; one-time legacy-key migration (`migrateLedgerKeys`: folder key → stem key). **Atomic writes.** | Business rules about *when* to post. |
-| `src/manifest.ts` | Read + validate the channel meta (`readChannelManifest`: resolves `_meta.json` preferred / `meta.json` fallback via `CHANNEL_META_FILENAMES`; required `targets` + shared defaults/overrides) and a video meta file (`readManifest(metaPath, videoPath, …)`); `parseTarget`; `publishAt` → UTC & Unix; merge channel + video layers (precedence below); FB window guard; auto-detect `format` from the video's dimensions when absent. | Network calls. |
+| `src/manifest.ts` | `resolveMeta` (merge, no window check) and `readManifest` (that plus the Facebook window check). Read + validate the channel meta (`readChannelManifest`: resolves `_meta.json` preferred / `meta.json` fallback via `CHANNEL_META_FILENAMES`; required `targets` + shared defaults/overrides) and a video meta file (`readManifest(metaPath, videoPath, …)`); `parseTarget`; `publishAt` → UTC & Unix; merge channel + video layers (precedence below); FB window guard; auto-detect `format` from the video's dimensions when absent. | Network calls. |
 | `src/probe.ts` | Dependency-free ISO-BMFF box parser (MP4 **and** QuickTime/`.mov` — same atom layout): read display dimensions from `moov`→`trak`→`tkhd`, honouring the rotation matrix. Headers only — never the `mdat` payload. | Network calls, format policy (caller decides portrait ⇒ short). |
-| `src/upload-youtube.ts` | `videos.insert` (resumable) + thumbnail + playlist + `#Shorts` hint. Takes a `YouTubeAccount`. Returns `{videoId, url}`. | Token loading, ledger writes. |
+| `src/upload-youtube.ts` | `videos.insert` (resumable, notifies subscribers) + thumbnail + playlist + `#Shorts` hint (`appendShortsTag`, also used by `diff.ts`). Takes a `YouTubeAccount`. Returns `{videoId, url}`. | Token loading, ledger writes. |
 | `src/upload-facebook.ts` | Long-form: 3-phase resumable `/videos` upload (start/transfer/finish) + scheduling. Takes a `FacebookAccount`. Returns `{videoId}`. | Token loading, ledger writes. |
 | `src/upload-facebook-reel.ts` | Short-form: `/video_reels` flow (start → rupload binary → finish, `video_state=SCHEDULED`). Takes a `FacebookAccount`. Returns `{videoId}`. | Token loading, ledger writes. |
-| `src/run.ts` | Orchestration: scan queue for **video items** (per-channel: videos directly in the channel folder **and** in each sub-folder), build each item's stem-based ledger key (`ledgerKey`), migrate legacy keys, read each channel's `targets`, decide skip/upload per target, dispatch by `format`, pass the resolved `videoPath`/`metaPath` into uploads, write ledger, CLI flags. | Platform API details. |
+| `src/queue.ts` | `scanQueue`: **video items** (per channel: videos directly in the channel folder **and** in each sub-folder); `ledgerKey` (stem-based); `matchesKey` (key or folder prefix). | Uploading, ledger writes. |
+| `src/run.ts` | `run` orchestration: scan through `queue.ts`, migrate legacy keys, read each channel's `targets`, decide skip/upload per target, dispatch by `format`, pass the resolved `videoPath`/`metaPath` into uploads, write ledger, CLI flags. | Platform API details. |
+| `src/cli.ts` | Command dispatch (dynamic import: importing an entry module runs it); help is answered before dispatch. | Command logic. |
+| `src/flags.ts` | Strict `parseArgs` for `list`, `check`, `update`, `accounts`, `auth facebook`: unknown flags are rejected. | `run`'s flags. |
+| `src/format.ts` | Tables, local date/time, `errMsg`, `redact` (removes tokens and secrets from text). | Command logic. |
+| `src/prompt.ts` | `askLine`: one question; fails when input ends. | Choosing what to do with the answer. |
+| `src/youtube-live.ts` | Client builder; login test; list and read videos; `updateYouTubeVideo` (sends whole parts, no retry). | Comparing, ledger access. |
+| `src/facebook-live.ts` | `createGraph` (token in header, paging, cleaned errors); login test; granted Pages; list, read, change videos. | Comparing, ledger access. |
+| `src/sites.ts`, `src/connect.ts` | One interface over both sites (`account`, `get`, `list`, `update`); `connect.ts` builds it from the saved logins. | Command logic. |
+| `src/diff.ts` | Pure comparison of a resolved queue item with a live post. | Network or file access. |
+| `src/list.ts`, `src/check.ts`, `src/update.ts`, `src/accounts.ts` | Entry modules: parse flags, load, call the report module, set the exit code. | Logic worth testing (they cannot be imported). |
+| `src/listing.ts`, `src/online.ts` | `list` rows from queue + ledger; `--online` merges in what the sites hold. | Writes of any kind. |
+| `src/check-report.ts` | Read each uploaded post once per account and report differences (also the reading half of `update`). | Writes of any kind. |
+| `src/update-report.ts` | Preview, save, re-read, send, read back; `--restore`. Dependencies are passed in. | Building site clients. |
+| `src/saved-values.ts` | Write and strictly validate `queue/before-update-<time>.json`. | Deciding what to save. |
+| `src/account-report.ts` | One row per saved login and the problems found. | Saving tokens. |
+| `src/auth-youtube.ts` | Loopback OAuth; saves one channel. | Upload logic. |
+| `src/auth-facebook.ts`, `src/page-choice.ts` | Token exchange, Page choice (`--page`, never a silent pick under another alias), save. | Request plumbing. |
 
 Upload modules **must not** touch the ledger — `run.ts` owns recording outcomes. Keep that
 separation so a failed upload is always recorded as `failed`, never silently `posted`.
 
 **Video items & meta filename:** a **video item** = one video file + its meta file. Items are
-discovered (`run.ts`) in two places per channel: (1) directly under the channel folder, and
+discovered (`queue.ts`) in two places per channel: (1) directly under the channel folder, and
 (2) inside each immediate sub-folder. A folder may hold **several** videos, each its own item.
 Each item's meta is its stem-named `<video>.json` (preferred) or, **in a sub-folder only**, the
 shared sibling `meta.json` (`resolveMetaForVideo`, named wins over shared — no error). The
@@ -105,7 +130,7 @@ the ledger stays `youtube`/`facebook` regardless of format.
 
 1. **Video-stem path = ledger key, immutable.** The ledger keys on the queue-relative path to the
    video file's stem (`<channel>/<video>` for a channel-root item, `<channel>/<sub>/<video>` for a
-   sub-folder item — see `ledgerKey` in `run.ts`). Never rename, move, or delete queue folders or
+   sub-folder item — see `ledgerKey` in `queue.ts`). Never rename, move, or delete queue folders or
    video files in code; renaming any segment orphans history and re-uploads. Legacy folder-level
    keys are migrated to this scheme on load by `migrateLedgerKeys` (only when a folder holds a
    single, unambiguous video) — keep that migration so existing posted history keeps matching.
@@ -120,6 +145,7 @@ the ledger stays `youtube`/`facebook` regardless of format.
    local ledger (`loadState()` — now `queue/state.json`) is allowed — it is a plain file read, so
    the dry-run plan reflects posted/skip status. The line is tokens + network, *not* local state.
    The dry-run branch ends in an early return before any token load or upload call. Keep it that way.
+   `list` without `--online` is offline in the same sense.
 5. **Never mark a failed upload as posted.** Only call `markPosted` after the upload promise
    resolves with a real video id. `upload-facebook.ts` guards against a malformed (but HTTP
    200) start-phase response that lacks `video_id` — keep that guard.
@@ -134,6 +160,24 @@ the ledger stays `youtube`/`facebook` regardless of format.
    `FB_GRAPH_BASE`; the binary upload goes to `FB_REELS_RUPLOAD_BASE` with `Authorization: OAuth`,
    `offset`, and `file_size` headers — **not** the `/videos` chunked protocol. Don't merge the two
    adapters. Reels finish uses `video_state=SCHEDULED` (not `published=false`).
+10. **`list`, `check`, `update` and `accounts` only read the ledger.** Legacy-key migration is
+    applied in memory there; only `run` saves `state.json`.
+11. **`update` previews by default.** Nothing is sent without `--write`.
+12. **Save before writing.** `update --write` (and `--restore --write`) saves every value it is
+    about to change, atomically and in a form it can read back, before the first request. A failed
+    save stops the command.
+13. **Read again right before each write.** Skip a post that is no longer scheduled, is within 15
+    minutes of its current or new time, or has a field to be changed that no longer equals the
+    saved value.
+14. **Never resend a write automatically** (`retry: false` on `videos.update`): a late resend would
+    skip the fresh read. A failed request is reported as `result unknown`.
+15. **A YouTube part is sent whole**, with the other values from that fresh read; what a sent part
+    leaves out is not reliably kept. The one expected side effect, an unset
+    `defaultAudioLanguage` becoming `en-US`, is announced in the preview.
+16. **Only a definite answer means `not found`** (Facebook error 100/33, or an id absent from a
+    successful YouTube reply). Any other error is `could not read`.
+17. **No token or app secret in any output**: errors go through `redact` in `list`, `check`,
+    `update`, `accounts` and `auth facebook`. `run` and `auth youtube` do not yet.
 
 ## Secrets & git
 
@@ -155,15 +199,21 @@ the ledger stays `youtube`/`facebook` regardless of format.
 
 ## Tests
 
-There is **no** test framework configured. If asked to add tests, the highest-value targets are
-`manifest.ts` (timezone/offset math, FB window guard, override merge) and `state.ts`
-(skip/retry, atomic write). Use `node:test` + `tsx` (no new heavy deps) and add a
-`"test": "tsx --test"` script. Don't add a framework unprompted.
+`npm test` runs `test/*.test.ts` with Node's built-in runner through `tsx`; no test framework.
+
+- Every test file imports `./setup.js` **first**: it points `SPOOLCAST_HOME` at a new temporary
+  folder before any module reads it, and refuses all network access.
+- Site replies are faked (`test/fake-youtube.ts`, `test/fake-graph.ts`). Logic takes its API client
+  as a parameter so tests can pass a fake; entry modules cannot be imported, so keep them thin.
+- A guard (a skip, a refusal, an exit code) needs a test that fails when the guard is removed.
 
 ## Known limitations (intentional, not bugs)
 
 - Reels are uploaded single-shot (whole file read into memory); fine for ≤90 s clips.
 - No internal scheduler — manual run or external cron/`launchd`.
+- `update` changes scheduled posts only, and not Facebook titles, made for kids, category, format,
+  playlist or thumbnail. Nothing is deleted from either site.
+- `run` and `auth youtube` ignore unknown flags; the other commands reject them.
 - A folder may hold **multiple** videos (each `.mp4`/`.mov`, see `VIDEO_EXTENSIONS` in `config.ts`;
   `listVideoFiles` in `video.ts`), each pairing with its stem-named `<video>.json` or the shared
   sibling `meta.json`. Videos may sit directly under the channel folder or in a sub-folder; a

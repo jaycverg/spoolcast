@@ -74,6 +74,13 @@ export const YOUTUBE_OAUTH_PORT = 8080;
  */
 export const FB_MIN_SCHEDULE_SECS = 10 * 60;
 
+/** `update` changes a post only when its current and new publish times are this far ahead. */
+export const UPDATE_MIN_LEAD_SECS = 15 * 60;
+
+/** How often `update` reads a post back after changing it, and the pause between reads: 60 seconds in all. */
+export const READ_BACK_ATTEMPTS = 13;
+export const READ_BACK_WAIT_MS = 5000;
+
 /**
  * Maximum seconds a Facebook scheduled post can be in the future.
  * The platform caps at 6 months.

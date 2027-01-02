@@ -11,10 +11,10 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { google } from 'googleapis';
 import { videoMimeType } from './video.js';
 import { loadGoogleClient, type YouTubeAccount } from './tokens.js';
 import type { ResolvedMeta } from './manifest.js';
+import { createYouTubeClient, type YouTubeClient } from './youtube-live.js';
 
 export interface YouTubeUploadResult {
   videoId: string;
@@ -27,24 +27,18 @@ export interface YouTubeUploadResult {
  * @param videoPath - Absolute path to the video file to upload.
  * @param meta      - Resolved manifest for the YouTube target.
  * @param account   - The authorized channel to upload to (holds the refresh token).
+ * @param client    - API client to use; built from `account` when omitted.
  * @returns         Video ID and canonical URL.
  */
 export async function uploadToYouTube(
   videoPath: string,
   meta: ResolvedMeta,
   account: YouTubeAccount,
+  client?: YouTubeClient,
 ): Promise<YouTubeUploadResult> {
   const thumbnailPath = resolveThumbnail(videoPath);
 
-  // --------------------------------------------------------------------------
-  // Build an authenticated OAuth2 client (same client, per-channel refresh token).
-  // --------------------------------------------------------------------------
-  const creds = await loadGoogleClient();
-
-  const oauth2Client = new google.auth.OAuth2(creds.client_id, creds.client_secret);
-  oauth2Client.setCredentials({ refresh_token: account.refresh_token });
-
-  const youtube = google.youtube({ version: 'v3', auth: oauth2Client });
+  const youtube = client ?? createYouTubeClient(await loadGoogleClient(), account.refresh_token);
 
   // --------------------------------------------------------------------------
   // Upload the video.
@@ -59,7 +53,7 @@ export async function uploadToYouTube(
   const videoStat = fs.statSync(videoPath);
   const response  = await youtube.videos.insert({
     part:          ['snippet', 'status'],
-    notifySubscribers: false,
+    notifySubscribers: true,
     requestBody: {
       snippet: {
         title:       meta.title,
@@ -148,7 +142,7 @@ function resolveThumbnail(videoPath: string): string | null {
 }
 
 /** Append a "#Shorts" hashtag to the description if not already present (case-insensitive). */
-function appendShortsTag(description: string): string {
+export function appendShortsTag(description: string): string {
   if (/#shorts\b/i.test(description)) return description;
   return description.trim().length > 0 ? `${description}\n\n#Shorts` : '#Shorts';
 }

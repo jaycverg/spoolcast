@@ -32,8 +32,11 @@ One-time setup so `spoolcast` can upload to **your YouTube channel**. End result
    (If asked, the tool uses `.../auth/youtube.upload` and `.../auth/youtube`.)
 5. **Test users:** click **Add Users** and add the **email of the Google account that manages
    your channel**. This is required — while the app is in *Testing* mode, only listed test users
-   can authorize it. Leave the app in **Testing** (you do *not* need to publish/verify it for
-   personal use).
+   can authorize it.
+6. **Publish the app before relying on it.** While it is in *Testing*, Google expires your
+   authorization after **7 days**, and uploads fail until you run `spoolcast auth youtube` again.
+   Use **Publish app** to move it to *In production*, then authorize. You don't need Google's
+   verification for your own use; you will still see the "unverified app" warning in step 5.
 
 ## 4. Create the OAuth client credentials
 
@@ -64,7 +67,7 @@ What happens:
 2. **Log in with the Google account that manages your channel.**
 3. If that account has a **Brand Account / multiple channels**, Google shows a **channel picker** —
    choose the channel you want to upload to.
-4. You'll see an "unverified app" warning (expected, since the app is in Testing) → **Advanced →
+4. You'll see an "unverified app" warning (expected, since Google hasn't verified the app) → **Advanced →
    Go to spoolcast (unsafe)** → **Allow**.
 5. On success, the refresh token is saved under an **account alias** (derived from the channel
    title) in `.secrets/tokens.json`. The script prints the alias and the target string to use,
@@ -77,7 +80,7 @@ You can re-run `spoolcast auth youtube` anytime to re-authorize (the consent URL
 
 Run the auth flow **once per channel**, picking a different channel at the picker each time —
 each is stored under its own alias (one refresh token per channel; a token can't span channels).
-Override the alias with `-- --name`:
+Override the alias with `--name`:
 
 ```bash
 spoolcast auth youtube                    # alias from channel title, e.g. "mychannel"
@@ -91,11 +94,12 @@ A bare `"youtube"` works only when exactly one channel is authorized. See the ma
 ## 6. Verify
 
 ```bash
-spoolcast run --dry-run
+spoolcast accounts
 ```
 
-This is offline and won't use the token, but it confirms the project runs. The real proof is a
-live upload (see the main README's "Verifying a real upload").
+For each saved channel it shows whether the login works and whether it is still the same channel.
+The real proof is a live upload (see the main README's "Verifying a real upload"). New uploads
+notify the channel's subscribers.
 
 ---
 
@@ -107,6 +111,7 @@ live upload (see the main README's "Verifying a real upload").
 | `Missing .secrets/google-client.json` | You didn't download/place the OAuth client JSON (step 4). |
 | `google-client.json is malformed — expected "installed" key` | You created a **Web** client instead of **Desktop app**. Recreate as Desktop app. |
 | Uploaded to the wrong channel | You picked the wrong channel/Brand Account at the picker (step 5.3). Re-run `spoolcast auth youtube` and choose the right one. |
+| `invalid_grant` about a week after authorizing | The app is still in *Testing*, where authorization lasts 7 days. Publish it (step 3.6), then re-run `spoolcast auth youtube`. |
 | `quotaExceeded` on upload | YouTube allows ~6 uploads/day by default (1600 units each, 10k/day). Wait for the daily reset or [request more quota](https://support.google.com/youtube/contact/yt_api_form). |
 | Port 8080 already in use | Free the port (the loopback port is `YOUTUBE_OAUTH_PORT` in `src/config.ts`). |
 

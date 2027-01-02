@@ -14,6 +14,7 @@ already posted** — you never tell it which folders to process.
 ```bash
 npx spoolcast run --dry-run    # see the plan, offline
 npx spoolcast run              # upload everything not yet posted
+npx spoolcast check            # do the live posts match your queue files?
 ```
 
 - **Stack:** Node ≥ 20, TypeScript (ESM). One runtime dependency (`googleapis`).
@@ -90,6 +91,8 @@ run the tool:
 `publishAt` in `meta.json` is written once (with a timezone offset) and converted to each
 platform's required format automatically.
 
+New YouTube uploads **notify the channel's subscribers**.
+
 ### Short-form: Shorts & Reels
 
 Set `"format": "short"` in `meta.json` for vertical short-form content (or omit it and let the
@@ -144,7 +147,7 @@ npm install -g spoolcast
 mkdir -p ~/vlog && cd ~/vlog     # your content library — queue/ and .secrets/ live here
 ```
 
-### 1. One-time platform setup (manual — see below)
+### 1. Set up each platform (see [below](#set-up-each-platform))
 
 You must create a Google OAuth client and a Meta app yourself; these can't be scripted.
 **Step-by-step guides:** [`docs/setup-youtube.md`](docs/setup-youtube.md) ·
@@ -178,6 +181,88 @@ on sub-folders reads well and sorts naturally. Per-video thumbnails are `<video>
 spoolcast run --dry-run    # offline plan: per-target action (would-upload / skip-posted) + time
 spoolcast run              # live: uploads everything not already posted
 ```
+
+---
+
+## After uploading: list, check, update
+
+Your queue files stay the record of what each post should be. To change a scheduled post, edit its
+`.json` and run `update`. Editing the file alone changes nothing online.
+
+| Command                                | Asks the sites | Changes posts  |
+|----------------------------------------|----------------|----------------|
+| `spoolcast list`                       | no             | no             |
+| `spoolcast list --online`              | yes            | no             |
+| `spoolcast check`                      | yes            | no             |
+| `spoolcast update <key>`               | yes            | no (a preview) |
+| `spoolcast update <key> --write`       | yes            | **yes**        |
+| `spoolcast accounts`                   | yes            | no             |
+
+`<key>` is a video's path under `queue/` without its extension (`mychannel/my-video`), or a folder
+above it (`mychannel`).
+
+### list: what is uploaded and scheduled
+
+```bash
+spoolcast list --last 5                              # the 5 most recently uploaded videos
+spoolcast list --from 2027-01-01 --to 2027-01-31     # by publish date, both days included
+spoolcast list --channel mychannel --online          # ask the sites too
+```
+
+- One row per video and target. Without `--online` it reads only `queue/`.
+- `--online` shows what each site holds now (`scheduled`, `public`, `private`, `not found`, …),
+  views, likes (YouTube), videos uploaded by hand (`by hand`) and likely duplicates
+  (`possible copy`).
+
+### check: do the live posts match the queue?
+
+```bash
+spoolcast check                 # everything
+spoolcast check mychannel       # one channel
+```
+
+It compares the publish time, title (not on Reels), description, and on YouTube the tags and
+made-for-kids setting, and reports videos that failed processing or never went public. It exits 1
+when anything differs or could not be read, so a script can act on it.
+
+### update: change scheduled posts
+
+```bash
+spoolcast update mychannel/my-video            # preview: old -> new, changes nothing
+spoolcast update mychannel/my-video --write    # make the changes, with no confirmation prompt
+```
+
+- Changes the publish time and description on both sites, and the title and tags on YouTube.
+  Facebook titles, made for kids, category, format, playlist and thumbnail are changed on the
+  site itself.
+- Only scheduled posts change. A post that is public, not scheduled, or within 15 minutes of
+  publishing is skipped, as is one that was edited on the site while the command ran. So is one
+  whose new time is less than 15 minutes away or, on Facebook, more than 6 months ahead.
+- `--write` first saves the old values to `queue/before-update-<time>.json` and prints the command
+  to put them back:
+
+  ```bash
+  spoolcast update --restore queue/before-update-<time>.json            # preview
+  spoolcast update --restore queue/before-update-<time>.json --write    # restore
+  ```
+
+  Restoring does not edit your `.json` files. Put them back too, or the next `update --write`
+  sends the change again (the command lists the files that still differ).
+- A YouTube video with no audio language gets US English when its title, description or tags are
+  changed. The preview says so, and it cannot be undone here.
+- Subscribers are not notified.
+
+### accounts: do the saved logins work?
+
+```bash
+spoolcast accounts
+```
+
+One row per saved account: the channel or Page name, whether the login works, and for Facebook
+whether it can post. It exits 1 when something is wrong: a failed login, a different channel or
+Page than the one saved, a Page it cannot post to, or one account saved under two aliases.
+
+`spoolcast help <command>` describes every flag, output word and exit code.
 
 ---
 
@@ -324,7 +409,7 @@ folder can fan a clip out to several accounts at once:
   a specific account (`"youtube:gaming"`); the account-specific override wins — handy for a
   per-channel title.
 
-List what's authorized any time by checking the alias keys in `.secrets/tokens.json`.
+List what's authorized, and check each login, with `spoolcast accounts`.
 
 ---
 
@@ -335,10 +420,14 @@ List what's authorized any time by checking the alias keys in `.secrets/tokens.j
 | `spoolcast run` | Upload every queued video × its channel's targets not already posted. |
 | `spoolcast run --dry-run` | Print the plan table — the `ITEM` column shows the video-stem key; per-target action (`would-upload` / `would-upload (short\|reel)` / `skip (posted)`) and scheduled time, honouring `--force`. **Fully offline** — reads the local ledger only; no token load, no network. |
 | `spoolcast run --force <key-or-prefix>` | Re-post matching items even if ledgered as posted. Matches an exact item key (e.g. `mychannel/2026-06-20_demo/clipA`) or any key under a path prefix (e.g. `mychannel/2026-06-20_demo` forces every video in that folder). |
+| `spoolcast list [--channel <folder>] [--last <n>] [--from <date>] [--to <date>] [--online]` | Show queued and uploaded videos; offline unless `--online`. |
+| `spoolcast check [<key-or-prefix>]` | Compare the posts on each site with the queue. Changes nothing. |
+| `spoolcast update <key-or-prefix> [--write]` | Preview changing the posts to match the queue; `--write` changes them. |
+| `spoolcast update --restore <saved-file> [--write]` | Put back what an update changed (preview without `--write`). |
+| `spoolcast accounts` | Check every saved login. |
 | `spoolcast auth youtube` | Authorize a YouTube channel (loopback on `127.0.0.1:8080`); run once per channel. Alias via `--name <alias>`. |
-| `spoolcast auth facebook` | One-time FB token exchange (paste token at the prompt). Non-interactive: `spoolcast auth facebook --token <t>`. |
+| `spoolcast auth facebook [--name <alias>] [--token <t>] [--page <page-id>]` | Authorize a Facebook Page (paste the token at the prompt). With both `--token` and `--page` it asks nothing. Unknown options are rejected. |
 | `spoolcast --help`, `spoolcast <command> --help` | Usage, queue file formats, output and exit codes, written to be enough for a coding agent. `-h` and `spoolcast help <command>` work too. Never uploads or authorizes. |
-| `npm run typecheck` | `tsc --noEmit`. |
 
 **Quota awareness:** a YouTube `videos.insert` costs **1600 quota units**; the default daily
 quota is **10,000** → roughly **6 uploads/day**. The tool warns if a single run attempts more
@@ -346,42 +435,41 @@ than 6 YouTube uploads. Request a quota increase from Google if you need more.
 
 ---
 
-## One-time platform setup (manual)
+## Set up each platform
 
-These steps are interactive and on you — the tool can't bootstrap them.
+Do this once per platform, from your working directory (the one that holds `queue/`). These steps
+happen on each platform's own site, so the tool can't do them for you.
 
-### Google / YouTube
+| Platform  | Status            | Command                   | Credentials file                  | Full guide                                           |
+|-----------|-------------------|---------------------------|-----------------------------------|------------------------------------------------------|
+| YouTube   | Supported         | `spoolcast auth youtube`  | `.secrets/google-client.json`     | [`docs/setup-youtube.md`](docs/setup-youtube.md)     |
+| Facebook  | Supported         | `spoolcast auth facebook` | `.secrets/fb-app.json`            | [`docs/setup-facebook.md`](docs/setup-facebook.md)   |
 
-1. [GCP Console](https://console.cloud.google.com) → create a project.
-2. **APIs & Services → Library** → enable **YouTube Data API v3**.
-3. **OAuth consent screen** → add yourself as a **test user** (so the unverified app can be used).
-4. **Credentials** → create an **OAuth 2.0 Client ID** of type **Desktop app**.
-5. Download the JSON and save it as **`.secrets/google-client.json`** (it must have the
-   top-level `"installed"` key — the Desktop-app format).
-6. Run `spoolcast auth youtube`, complete consent in the browser; the refresh token is saved to
-   `.secrets/tokens.json`. (The consent URL uses `prompt=consent` so a refresh token is
-   always returned.)
+Authorized accounts are saved in `.secrets/tokens.json`. Never commit `.secrets/`.
+
+### YouTube
+
+1. In the [Google Cloud Console](https://console.cloud.google.com), create a project and enable
+   **YouTube Data API v3**.
+2. Set up the **OAuth consent screen** as **External**, and add the channel's Google account as a
+   **test user**.
+3. Click **Publish app**. While the app is in *Testing*, Google expires your authorization after 7 days.
+4. Create an **OAuth client ID** of type **Desktop app**, download the JSON, and save it as
+   `.secrets/google-client.json`.
+5. Run `spoolcast auth youtube` and choose the channel in the browser. Repeat for each channel.
 
 ### Facebook
 
-1. [Meta for Developers](https://developers.facebook.com) → create an app (**Business** type).
-2. Provide the app credentials to the tool — **either**:
-   - set env vars `FB_APP_ID` and `FB_APP_SECRET`, **or**
-   - create `.secrets/fb-app.json`: `{ "app_id": "…", "app_secret": "…" }`.
-3. In the [Graph API Explorer](https://developers.facebook.com/tools/explorer), generate a
-   **short-lived user token** with scopes `pages_show_list`, `pages_manage_posts`,
-   `pages_read_engagement`.
-4. Run `spoolcast auth facebook` and paste the token at the prompt (or non-interactively,
-   `spoolcast auth facebook --token <short-lived-token>`). The script exchanges it for a
-   long-lived token, lists your Pages (prompts if more than one), and saves the selected
-   `page_id` + non-expiring page token to `.secrets/tokens.json`.
+1. In [Meta for Developers](https://developers.facebook.com), create a **Business** type app.
+2. Save its ID and secret as `.secrets/fb-app.json`: `{ "app_id": "…", "app_secret": "…" }`
+   (or set `FB_APP_ID` and `FB_APP_SECRET`).
+3. In the [Graph API Explorer](https://developers.facebook.com/tools/explorer), generate a user token
+   with `pages_show_list`, `pages_manage_posts` and `pages_read_engagement`.
+4. Run `spoolcast auth facebook`, paste the token, and choose the Page. Repeat for each Page. A Page
+   missing from the list can be named with `--page <page-id>`
+   ([details](docs/setup-facebook.md#a-page-is-missing-from-the-list)).
 
-> Full walkthrough: [`docs/setup-youtube.md`](docs/setup-youtube.md) and
-> [`docs/setup-facebook.md`](docs/setup-facebook.md).
-
-> **App Review:** posting to a Page **you own** while the app is in development mode works
-> **without** App Review. App Review + Business Verification are only required to act on Pages
-> you don't own, or to take the app public.
+Posting to a Page you own works without Meta's App Review.
 
 ---
 
@@ -395,7 +483,9 @@ be exercised without real credentials):
 2. `spoolcast run` — confirm `✓ posted` for each target and the ledger entry in `queue/state.json`.
 3. Confirm in **YouTube Studio** (video listed as *Scheduled* with the right time) and
    **Facebook Page → Publishing Tools → Scheduled posts**.
-4. Re-run `spoolcast run` — everything should be skipped (idempotency).
+4. Run `spoolcast check` — every uploaded video should say `matches` (processing can take a few
+   minutes to finish).
+5. Re-run `spoolcast run` — everything should be skipped (idempotency).
 
 ---
 
@@ -412,6 +502,7 @@ This is all `spoolcast` needs. Both paths are resolved from the directory you ru
 │   └── tokens.json              # written by `spoolcast auth …`
 └── queue/                   # your content, organised by channel
     ├── state.json               # the posted-ledger, keyed by the video-stem path
+    ├── before-update-<time>.json  # old values saved by `update --write`
     └── <channel>/               # channel folder — _meta.json declares targets
         ├── _meta.json           # channel meta (or meta.json; _meta.json preferred)
         ├── <video>.mp4          # channel-root item: needs its own <video>.json
@@ -431,7 +522,8 @@ This is all `spoolcast` needs. Both paths are resolved from the directory you ru
 ```bash
 git clone https://github.com/jaycverg/spoolcast.git
 cd spoolcast && npm install
-npm run typecheck              # tsc --noEmit
+npm run typecheck              # type-check src/ and test/
+npm test                       # automated tests; temporary folders, no network
 npm run build                  # emit dist/
 npm start -- run --dry-run     # run from source via tsx
 ```
@@ -441,20 +533,33 @@ npm start -- run --dry-run     # run from source via tsx
 
 ```
 src/
-├── cli.ts                # command dispatcher — `run`, `auth youtube|facebook`, help, --version
+├── cli.ts                # command dispatcher, help, --version
 ├── help.ts               # help text per command
-├── config.ts             # working-root resolution, scopes, Graph API version, schedule windows
+├── flags.ts              # strict flag parsing for list, check, update, accounts, auth facebook
+├── config.ts             # working-root resolution, scopes, Graph API version, time limits
+├── format.ts             # tables, local dates, safe error messages
+├── prompt.ts             # questions asked on the command line
 ├── tokens.ts             # load/save tokens; read google-client / fb-app creds
 ├── state.ts              # ledger load/save (atomic); isPosted / markPosted / markFailed; legacy-key migration
+├── queue.ts              # scan queue/ for video items; ledger keys
 ├── manifest.ts           # read + validate channel & video meta; merge layers; publishAt → UTC + Unix; format auto-detect
 ├── video.ts              # list folder videos (.mp4/.mov); resolve a video's meta; MIME helper
 ├── probe.ts              # dependency-free MP4/MOV parser: display dimensions (honours rotation)
-├── auth-youtube.ts       # one-time loopback OAuth
-├── auth-facebook.ts      # one-time token exchange + page selection
+├── run.ts                # `run`: dispatch uploads (video vs short), record the ledger
 ├── upload-youtube.ts     # videos.insert (resumable) + thumbnail + playlist + Shorts hint
 ├── upload-facebook.ts    # long-form: 3-phase resumable /videos upload + schedule
 ├── upload-facebook-reel.ts  # reels: /video_reels start → rupload → finish + schedule
-└── run.ts                # scan queue for video items, dispatch (video vs short), record ledger
+├── youtube-live.ts       # YouTube client; read and change videos already on the site
+├── facebook-live.ts      # Graph API requests; read and change videos; granted Pages
+├── sites.ts              # one way to read and change either site
+├── connect.ts            # builds the site clients from the saved logins
+├── diff.ts               # compare a queue item with a live post
+├── list.ts, listing.ts, online.ts          # `list` and `list --online`
+├── check.ts, check-report.ts               # `check`
+├── update.ts, update-report.ts, saved-values.ts  # `update` and `--restore`
+├── accounts.ts, account-report.ts          # `accounts`
+├── auth-youtube.ts       # one-time loopback OAuth
+└── auth-facebook.ts, page-choice.ts        # token exchange + Page selection
 ```
 
 </details>
@@ -467,12 +572,16 @@ src/
 - The ledger lives at `queue/state.json`, so it is git-ignored along with the rest of `queue/`.
   It contains only folder paths, platform video IDs, and timestamps — no secrets — but it is not
   committed; back it up yourself if you want a record of what was posted.
+- `queue/before-update-*.json` files hold old titles, descriptions, tags, publish times and video
+  ids — no secrets. Delete them once you no longer want to restore.
 - The Facebook page token is non-expiring; treat `.secrets/tokens.json` as a credential.
 
 ## Limitations
 
-- **No automated tests** — `tsc --noEmit` (strict) plus the offline `--dry-run` are the
-  verification layer.
+- **`update` changes scheduled posts only**, and never Facebook titles, made for kids, category,
+  format, playlist or thumbnails.
+- **Nothing is ever deleted** from YouTube or Facebook by this tool.
+- **`run` ignores options it does not know**: a misspelled `--dry-run` uploads for real.
 - **Reels are single-shot uploads** — the whole file is read into memory (fine for ≤90 s
   vertical clips; long-form video uses the chunked `/videos` path instead).
 - **No built-in scheduler** — run it manually, or wire `spoolcast run` into cron/`launchd`
