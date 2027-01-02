@@ -17,34 +17,45 @@ interface Pass {
 }
 
 /**
- * Read each account the rows post to, once, and merge what it holds into the rows.
- * Adds a row for every video the ledger does not know. An account that cannot be
- * read leaves its uploaded rows as `not read` and adds a line to `problems`.
+ * Read each account that the rows and the declared targets post to, once, and
+ * merge what it holds into the rows. Adds a row for every video the ledger does not know. An account that cannot be
+ * read leaves its uploaded rows as `not read` and adds one line to `problems`.
  */
 export async function addLive(
   rows: ListRow[],
   ledger: Ledger,
   sites: Sites,
   now: Date,
+  declared: string[] = [],
 ): Promise<{ rows: ListRow[]; problems: string[] }> {
   const problems: string[] = [];
   const passes = new Map<string, Pass>();
   const result: ListRow[] = [];
+  const unusable = new Set<string>();
 
-  for (const row of rows) {
+  /** The pass that reads this target, or undefined when it has no usable account. */
+  const passFor = (target: string): Pass | undefined => {
+    if (unusable.has(target)) return undefined;
     let account: string;
     try {
-      account = sites.account(parseTarget(row.target));
+      account = sites.account(parseTarget(target));
     } catch (err) {
-      problems.push(`could not read ${row.target}: ${errMsg(err)}`);
-      result.push(unread(row, ledger));
-      continue;
+      unusable.add(target);
+      problems.push(`could not read ${target}: ${errMsg(err)}`);
+      return undefined;
     }
     const pass = passes.get(account) ?? { targets: new Set<string>(), rows: [] };
-    pass.targets.add(row.target);
-    pass.rows.push(row);
+    pass.targets.add(target);
     passes.set(account, pass);
+    return pass;
+  };
+
+  for (const row of rows) {
+    const pass = passFor(row.target);
+    if (pass) pass.rows.push(row);
+    else result.push(unread(row, ledger));
   }
+  declared.forEach(passFor);
 
   // Every ledger id, so a video another channel uploaded is not taken for a hand upload.
   const known = new Set(Object.values(ledger).flatMap((entries) =>

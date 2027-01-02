@@ -152,7 +152,8 @@ OPTIONS
   --last <n>           Only the n most recently uploaded videos.
   --from <date>        Only publish times on or after this day.
   --to <date>          Only publish times on or before this day.
-  --online             Read each account the listed videos post to.
+  --online             Read every account the channels in scope post to, also for a
+                       channel with no videos.
   -h, --help           Show this message.
 
   Days are in the computer's timezone. Unknown options are rejected.
@@ -200,8 +201,9 @@ OUTPUT
 
 EXIT CODES
   0  Nothing differs; "not uploaded" and "file missing, not compared" do not count.
-  1  Something differs, failed, is not found or could not be read, or the key
-     matches nothing (a line says what).
+  1  Something differs, failed, is not found or could not be read, the key matches
+     nothing, or a queue folder or video was skipped with a "[skip]" line, even one
+     outside the key (a line says what).
 `;
 
 const ACCOUNTS = `spoolcast accounts - check every saved login

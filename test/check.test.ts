@@ -8,7 +8,8 @@ import { checkVideos, isBad, renderCheck } from '../src/check-report.js';
 import { createGraph } from '../src/facebook-live.js';
 import { scanQueue } from '../src/queue.js';
 import { createSites } from '../src/sites.js';
-import { addLive, BY_HAND } from '../src/online.js';
+import { addLive, BY_HAND, possibleCopies } from '../src/online.js';
+import type { LiveVideo } from '../src/diff.js';
 import { buildRows, renderRows, selectRows } from '../src/listing.js';
 import type { Ledger } from '../src/state.js';
 
@@ -99,12 +100,25 @@ test('one unreadable target is reported without its token and the other is still
   assert.deepEqual(problems, ['could not read facebook: Facebook: Expired [redacted] (code 190)']);
 });
 
-test('a target with no saved account could not be read', async () => {
-  const none = createSites({ store: {}, youtube: async () => fakeYouTube({}).client, graph: createGraph(fakeFetch({}).fetch) });
-  const { lines, problems } = await checkVideos(await items(), ledger, none, NOW, 'chan/clip');
-  assert.deepEqual(lines.map((l) => l.status), ['not read', 'not read']);
-  assert.equal(problems.length, 2);
-  assert.match(problems[0]!, /^could not read chan\/clip for facebook: No facebook accounts authorized/);
+const noLogins = () =>
+  createSites({ store: {}, youtube: async () => fakeYouTube({}).client, graph: createGraph(fakeFetch({}).fetch) });
+
+test('a target with no saved account could not be read, and says why once', async () => {
+  const { lines, problems } = await checkVideos(await items(), ledger, noLogins(), NOW);
+  assert.equal(lines.filter((l) => l.status === 'not read').length, 5);
+  assert.deepEqual(problems.map((p) => p.split(': ')[0]), ['could not read facebook', 'could not read youtube']);
+  assert.match(problems[0]!, /No facebook accounts authorized/);
+  assert.doesNotMatch(renderCheck(lines), /accounts authorized/);
+  const { rows } = await buildRows(await items(), ledger, NOW);
+  const live = await addLive(rows, ledger, noLogins(), NOW, ['youtube', 'facebook']);
+  assert.deepEqual(live.problems.map((p) => p.split(': ')[0]).sort(), ['could not read facebook', 'could not read youtube']);
+});
+
+test('a video whose metadata cannot be read keeps its own line', async () => {
+  const broken = (await items()).map((item) => ({ ...item, metaPath: `${item.metaPath}.gone` }));
+  const { problems } = await checkVideos(broken, ledger, noLogins(), NOW, 'chan/clip');
+  assert.deepEqual(problems.map((p) => p.split(': ')[0]),
+    ['could not read chan/clip for facebook', 'could not read chan/clip for youtube']);
 });
 
 test('a key that matches nothing is refused', async () => {
@@ -153,6 +167,44 @@ test('list --online keeps the other targets when one cannot be read, and never s
     ['not read', 'not read', 'not uploaded', 'not uploaded', 'not uploaded'],
   );
   assert.equal(rows.find((r) => r.item === 'chan/clip' && r.target === 'youtube')!.state, 'scheduled');
+});
+
+test('a YouTube read that fails is not read, never not found, without its token, and Facebook is still read', async () => {
+  const failing = fakeYouTube({}).client;
+  failing.channels.list = (async () => { throw new Error('invalid_grant for yt-refresh-token'); }) as never;
+  failing.videos.list = (async () => { throw new Error('invalid_grant for yt-refresh-token'); }) as never;
+  const down = createSites({
+    store:   { youtube: { main: { refresh_token: 'yt-refresh-token' } }, facebook: { page: { page_id: '201', page_token: 'fb-page-token' } } },
+    youtube: async () => failing,
+    graph:   createGraph(fakeFetch({ '/201/videos': () => ({ data: [] }), '/201/scheduled_posts': () => ({ data: [] }) }).fetch),
+  });
+  const reason = ['could not read youtube: invalid_grant for [redacted]'];
+
+  const checked = await checkVideos(await items(), ledger, down, NOW, 'chan/removed');
+  assert.deepEqual(statuses(checked.lines), { 'chan/removed facebook': 'not found', 'chan/removed youtube': 'not read' });
+  assert.deepEqual(checked.problems, reason);
+
+  const { rows } = await buildRows(await items(), ledger, NOW);
+  const live = await addLive(rows, ledger, down, NOW);
+  assert.deepEqual(live.problems, reason);
+  const states = (target: string) => live.rows.filter((r) => r.target === target && r.item.startsWith('chan/removed')).map((r) => r.state);
+  assert.deepEqual([states('youtube'), states('facebook')], [['not read'], ['not found']]);
+  assert.ok(live.rows.every((r) => r.target !== 'youtube' || r.state !== 'not found'));
+});
+
+test('a declared target with no rows is read, so posts made by hand there show', async () => {
+  const live = await addLive([], ledger, sites(), NOW, ['youtube', 'youtube:main']);
+  assert.deepEqual(live.problems, []);
+  assert.deepEqual(live.rows.map((r) => [r.item, r.target, r.link]),
+    [[BY_HAND, 'youtube', 'https://www.youtube.com/watch?v=y-hand']]);
+});
+
+test('Reels without a title are possible copies when their first description line matches', () => {
+  const reel = (id: string, description: string) => ({ id, title: null, description }) as LiveVideo;
+  assert.deepEqual([...possibleCopies([
+    reel('a', 'Same line\nfirst'), reel('b', 'Same line\nsecond'), reel('c', 'Another line'),
+    reel('d', ''), reel('e', ''),
+  ])], ['a', 'b']);
 });
 
 test('--last orders a public video with no upload time by its publish time, and counts hand uploads', () => {

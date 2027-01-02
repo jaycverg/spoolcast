@@ -304,32 +304,50 @@ async function scheduledTimes(graph: Graph, account: FacebookAccount): Promise<M
   return times;
 }
 
-/** Read video nodes in batches; a refused batch is read one id at a time. */
+/**
+ * Read video nodes in batches. Any id a batch does not answer with its own node,
+ * including every id of a refused batch, is read by itself.
+ */
 async function readNodes(graph: Graph, token: string, ids: string[]): Promise<VideoNode[]> {
   const nodes: VideoNode[] = [];
   const wanted = [...new Set(ids)];
   for (let from = 0; from < wanted.length; from += ID_BATCH) {
     const batch = wanted.slice(from, from + ID_BATCH);
+    let reply: Record<string, VideoNode | null> = {};
     try {
-      const reply = await graph.request<Record<string, VideoNode>>('/', {
+      reply = await graph.request<Record<string, VideoNode | null>>('/', {
         token,
         params: { ids: batch.join(','), fields: VIDEO_FIELDS },
       });
-      nodes.push(...Object.values(reply));
     } catch (err) {
       // One missing id fails the whole batch.
       if (!(err instanceof GraphError)) throw err;
-      for (const id of batch) {
-        try {
-          nodes.push(await graph.request<VideoNode>(`/${id}`, { token, params: { fields: VIDEO_FIELDS } }));
-        } catch (single) {
-          // Only this answer means "no such video"; anything else is a failed read.
-          if (!(single instanceof GraphError && single.code === 100 && single.subcode === 33)) throw single;
-        }
-      }
+    }
+    for (const id of batch) {
+      const node = reply[id]?.id === id ? reply[id] : await readNode(graph, token, id);
+      if (node) nodes.push(node);
     }
   }
   return nodes;
+}
+
+/**
+ * One video, or null when Facebook says there is no such object (100/33).
+ * @throws On any other refusal, and on an answer that is not this video: neither
+ *         shows that the video is gone.
+ */
+async function readNode(graph: Graph, token: string, id: string): Promise<VideoNode | null> {
+  let node: VideoNode | null;
+  try {
+    node = await graph.request<VideoNode | null>(`/${id}`, { token, params: { fields: VIDEO_FIELDS } });
+  } catch (err) {
+    if (err instanceof GraphError && err.code === 100 && err.subcode === 33) return null;
+    throw err;
+  }
+  if (node?.id !== id) {
+    throw new GraphError(`Facebook answered the read of video ${id} with ${node?.id ? `video ${node.id}` : 'no video'}.`);
+  }
+  return node;
 }
 
 function toVideos(nodes: VideoNode[], schedule: Map<string, number>): Map<string, LiveVideo> {

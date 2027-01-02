@@ -69,6 +69,32 @@ test('a missing id in a batch leaves only that id out', async () => {
   assert.deepEqual([...videos.keys()], ['a', 'b']);
 });
 
+test('an id the batch leaves out or answers with another node is read by itself', async () => {
+  const { fetch, calls } = fakeFetch({
+    '/201/scheduled_posts': () => ({ data: [] }),
+    // `a` answered, `b` left out, `c` with another node, `d` null, and `gone` left out.
+    '/': () => ({ a: node('a'), c: node('a'), d: null }),
+    '/b': () => node('b'),
+    '/c': () => node('c'),
+    '/d': () => node('d'),
+  });
+  const videos = await getFacebookVideos(createGraph(fetch), ACCOUNT, ['a', 'b', 'c', 'd', 'gone', 'b']);
+  assert.deepEqual([...videos.keys()], ['a', 'b', 'c', 'd']);
+  assert.deepEqual(calls.map((c) => c.path).slice(2), ['/b', '/c', '/d', '/gone']);
+});
+
+test('an empty batch reply reads every id by itself', async () => {
+  const { fetch } = fakeFetch({ '/201/scheduled_posts': () => ({ data: [] }), '/': () => ({}), '/a': () => node('a') });
+  assert.deepEqual([...(await getFacebookVideos(createGraph(fetch), ACCOUNT, ['a'])).keys()], ['a']);
+});
+
+test('a single read answered with another video or none is a failed read, not a missing video', async () => {
+  for (const [answer, reason] of [[node('z'), /read of video a with video z/], [{}, /read of video a with no video/], [null, /read of video a with no video/]] as const) {
+    const { fetch } = fakeFetch({ '/201/scheduled_posts': () => ({ data: [] }), '/': () => ({}), '/a': () => answer });
+    await assert.rejects(getFacebookVideos(createGraph(fetch), ACCOUNT, ['a']), reason);
+  }
+});
+
 test('any other error on a single id is a failed read, not a missing video', async () => {
   const { fetch } = fakeFetch({
     '/201/scheduled_posts': () => ({ data: [] }),
@@ -102,6 +128,30 @@ test('YouTube reads every playlist page plus the ids the playlist lacks', async 
   const videos = await listYouTubeVideos(youtube.client, ['c', 'a', 'removed']);
   assert.deepEqual([...videos.keys()], ['a', 'b', 'c']);
   assert.deepEqual(youtube.reads, [['a', 'b', 'c', 'removed']]);
+});
+
+/** A refusal shaped like the API client's error. */
+const refusal = (reason: string) =>
+  Object.assign(new Error(`refused: ${reason}`), { response: { data: { error: { errors: [{ reason }] } } } });
+
+function refusingPlaylist(reason: string, onPage = 0) {
+  const youtube = fakeYouTube({ a: {}, b: {} }, [['a'], ['b']]);
+  const read = youtube.client.playlistItems.list.bind(youtube.client.playlistItems) as (p: object) => Promise<unknown>;
+  youtube.client.playlistItems.list = (async (params: { pageToken?: string }) => {
+    if (Number(params.pageToken ?? 0) === onPage) throw refusal(reason);
+    return read(params);
+  }) as never;
+  return youtube.client;
+}
+
+test('a channel with no uploads playlist has no uploads, and the asked ids are still read', async () => {
+  assert.deepEqual([...(await listYouTubeVideos(refusingPlaylist('playlistNotFound'), [])).keys()], []);
+  assert.deepEqual([...(await listYouTubeVideos(refusingPlaylist('playlistNotFound'), ['b'])).keys()], ['b']);
+});
+
+test('any other refusal of the playlist, or losing it part way, is a failed read', async () => {
+  await assert.rejects(listYouTubeVideos(refusingPlaylist('playlistItemsNotAccessible'), []), /playlistItemsNotAccessible/);
+  await assert.rejects(listYouTubeVideos(refusingPlaylist('playlistNotFound', 1), []), /playlistNotFound/);
 });
 
 test('YouTube publishedAt is the upload time until public, then the publish time', async () => {

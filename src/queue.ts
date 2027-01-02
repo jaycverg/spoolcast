@@ -26,6 +26,8 @@ export interface QueuedItem {
 /** Everything found in queue/. `skipped` counts the "[skip]" warnings already printed. */
 export interface QueueScan {
   channels: string[];
+  /** The meta of each channel that has a valid one, with or without videos. */
+  channelMetas: Map<string, ChannelMeta>;
   items:    QueuedItem[];
   skipped:  number;
 }
@@ -48,6 +50,7 @@ export async function scanQueue(): Promise<QueueScan | null> {
 
   // Collect valid video items across all channels, keyed by their video stem path.
   const items: QueuedItem[] = [];
+  const channelMetas = new Map<string, ChannelMeta>();
   let skipped = 0;
   for (const channel of channels) {
     const channelPath = path.join(PATHS.queue, channel);
@@ -62,6 +65,7 @@ export async function scanQueue(): Promise<QueueScan | null> {
       skipped++;
       continue;
     }
+    channelMetas.set(channel, channelMeta);
 
     // Two sources of video items per channel:
     //   1. videos directly under the channel folder (channel-root items), and
@@ -92,7 +96,7 @@ export async function scanQueue(): Promise<QueueScan | null> {
     }
   }
 
-  return { channels, items, skipped };
+  return { channels, channelMetas, items, skipped };
 }
 
 /**

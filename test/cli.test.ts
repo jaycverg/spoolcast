@@ -95,6 +95,56 @@ test('list reads a legacy folder key under the stem key and leaves the ledger as
   assert.deepEqual(tree(home), files);
 });
 
+/** A new home holding these files. */
+function homeWith(files: Record<string, unknown>): string {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'spoolcast-cli-'));
+  for (const [relative, content] of Object.entries(files)) {
+    const file = path.join(home, relative);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, typeof content === 'string' ? content : JSON.stringify(content));
+  }
+  return home;
+}
+
+const meta = { title: 'A clip', description: 'd', publishAt: '2030-01-01 00:00 +08:00', format: 'video' };
+
+// With nothing posted and no saved logins, no request is made.
+test('check exits 1 for a failed upload and 0 when videos were only never uploaded', () => {
+  const files = { 'queue/chan/_meta.json': { targets: ['youtube'] }, 'queue/chan/clip.mp4': '', 'queue/chan/clip.json': meta };
+  const never = spawnCli(['check'], { SPOOLCAST_HOME: homeWith(files) });
+  assert.equal(never.status, 0, never.stderr);
+  assert.match(never.stdout, /chan\/clip youtube: not uploaded/);
+
+  const failed = spawnCli(['check'], { SPOOLCAST_HOME: homeWith({
+    ...files,
+    'queue/state.json': { 'chan/clip': { youtube: { status: 'failed', error: 'boom', at: '2027-01-01T00:00:00.000Z' } } },
+  }) });
+  assert.equal(failed.status, 1, failed.stdout);
+  assert.match(failed.stdout, /chan\/clip youtube: failed \(boom\)/);
+});
+
+// With no saved logins each target that is read says so, which shows what was read.
+test('list --online reads every declared target of the channels in scope', () => {
+  const home = homeWith({
+    'queue/one/_meta.json': { targets: ['youtube:first'] },
+    'queue/one/clip.mp4': '', 'queue/one/clip.json': meta,
+    'queue/two/_meta.json': { targets: ['youtube:second'] },
+    'queue/two/clip.mp4': '', 'queue/two/clip.json': meta,
+    'queue/empty/_meta.json': { targets: ['facebook:third'] },
+  });
+  const read = (...args: string[]) => {
+    const result = spawnCli(['list', '--online', ...args], { SPOOLCAST_HOME: home });
+    assert.equal(result.status, 1, result.stdout);
+    return {
+      rows:    result.stdout.split('\n').filter((l) => /^(one|two|empty)\//.test(l)).map((l) => l.split(' ')[0]),
+      targets: result.stderr.split('\n').flatMap((l) => l.match(/^could not read (\S+): /)?.[1] ?? []).sort(),
+    };
+  };
+  assert.deepEqual(read(), { rows: ['one/clip', 'two/clip'], targets: ['facebook:third', 'youtube:first', 'youtube:second'] });
+  assert.deepEqual(read('--channel', 'one'), { rows: ['one/clip'], targets: ['youtube:first'] });
+  assert.deepEqual(read('--channel', 'empty'), { rows: [], targets: ['facebook:third'] });
+});
+
 // Empty input stops the command before any request to Facebook.
 test('auth facebook exits 1 and says so when input ends at the token question', () => {
   const result = spawnCli(['auth', 'facebook'], { FB_APP_ID: '1', FB_APP_SECRET: 'app-secret-value' });

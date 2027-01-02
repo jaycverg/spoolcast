@@ -51,6 +51,7 @@ export async function checkVideos(
   const lines: CheckLine[] = [];
   const problems: string[] = [];
   const accounts = new Map<string, Wanted[]>();
+  const unusable = new Set<string>();
 
   for (const key of keys) {
     const item = byKey.get(key);
@@ -73,14 +74,23 @@ export async function checkVideos(
       } else if (!item) {
         line.detail = 'its metadata could not be read';
       } else {
+        let target: Target;
+        let meta: ResolvedMeta;
         try {
-          const target = parseTarget(raw);
-          const meta = await resolveMeta(item.metaPath, item.videoPath, item.channelMeta, target);
-          const account = sites.account(target);
-          accounts.set(account, [...(accounts.get(account) ?? []), { line, target, meta, videoId: entry.videoId }]);
+          target = parseTarget(raw);
+          meta = await resolveMeta(item.metaPath, item.videoPath, item.channelMeta, target);
         } catch (err) {
           line.detail = errMsg(err);
           problems.push(`could not read ${key} for ${raw}: ${line.detail}`);
+          continue;
+        }
+        try {
+          const account = sites.account(target);
+          accounts.set(account, [...(accounts.get(account) ?? []), { line, target, meta, videoId: entry.videoId }]);
+        } catch (err) {
+          // The account fails for every video alike, so it is said once.
+          if (!unusable.has(raw)) problems.push(`could not read ${raw}: ${errMsg(err)}`);
+          unusable.add(raw);
         }
       }
     }

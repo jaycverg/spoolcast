@@ -30,7 +30,11 @@ async function main(): Promise<void> {
   if (flags.online) {
     // Narrowed first, so only this channel's accounts are read.
     const shown = channel === undefined ? rows : rows.filter((r) => r.item.split('/')[0] === channel);
-    const live = await addLive(shown, ledger, await connectSites(), now);
+    // Declared targets too: a channel with no videos may hold posts made by hand.
+    const declared = [...scan.channelMetas]
+      .filter(([name]) => channel === undefined || name === channel)
+      .flatMap(([, meta]) => meta.targets.map((target) => target.raw));
+    const live = await addLive(shown, ledger, await connectSites(), now, declared);
     rows = live.rows;
     problems = [...problems, ...live.problems];
   }

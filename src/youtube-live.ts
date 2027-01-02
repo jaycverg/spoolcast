@@ -78,9 +78,16 @@ export async function listYouTubeVideos(
   const ids: string[] = [];
   let pageToken: string | undefined;
   do {
-    const page = await youtube.playlistItems.list({
-      part: ['contentDetails'], playlistId, maxResults: PAGE_SIZE, pageToken,
-    });
+    let page;
+    try {
+      page = await youtube.playlistItems.list({
+        part: ['contentDetails'], playlistId, maxResults: PAGE_SIZE, pageToken,
+      });
+    } catch (err) {
+      // A channel that never uploaded has no uploads playlist to read.
+      if (pageToken === undefined && refusalReason(err) === 'playlistNotFound') break;
+      throw err;
+    }
     for (const item of page.data.items ?? []) {
       if (item.contentDetails?.videoId) ids.push(item.contentDetails.videoId);
     }
@@ -88,6 +95,12 @@ export async function listYouTubeVideos(
   } while (pageToken);
 
   return getYouTubeVideos(youtube, [...ids, ...alsoIds]);
+}
+
+/** The `reason` of a refused API request, e.g. "playlistNotFound". */
+function refusalReason(err: unknown): string | undefined {
+  const refused = err as { response?: { data?: { error?: { errors?: Array<{ reason?: string }> } } } };
+  return refused.response?.data?.error?.errors?.[0]?.reason;
 }
 
 function toVideo(id: string, resource: youtube_v3.Schema$Video): YouTubeVideo {
