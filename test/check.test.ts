@@ -138,7 +138,9 @@ test('list --online takes state, views and hand uploads from the site', async ()
 test('a video another channel uploaded to a shared account is not a hand upload', async () => {
   const { rows } = await buildRows(await items(), ledger, NOW);
   const narrowed = rows.filter((r) => r.item.startsWith('old/'));
-  const shared = { ...ledger, 'other/clip': { youtube: posted('y-hand') }, 'chan/clip': { youtube: posted('y-clip') } };
+  // y-hand belongs to another channel; y-stuck is left unknown, so it alone is a hand upload.
+  const { 'chan/stuck': _, ...rest } = ledger;
+  const shared = { ...rest, 'other/clip': { youtube: posted('y-hand') } };
   const live = await addLive(narrowed, shared, sites(), NOW);
   assert.deepEqual(live.rows.filter((r) => r.item === BY_HAND).map((r) => r.link), ['https://www.youtube.com/watch?v=y-stuck']);
 });
