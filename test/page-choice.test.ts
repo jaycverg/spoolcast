@@ -4,9 +4,11 @@ import { fakeFetch } from './fake-graph.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { PassThrough } from 'node:stream';
 import { beforeEach, test } from 'node:test';
-import { createGraph } from '../src/facebook-live.js';
+import { createGraph, type Graph } from '../src/facebook-live.js';
 import { authorizePage, type PageAuthOptions } from '../src/page-choice.js';
+import { askLine } from '../src/prompt.js';
 
 const APP = { app_id: '111', app_secret: 'app-secret-value' };
 const SHORT = 'short-user-token';
@@ -45,7 +47,7 @@ function setup(world: World, options: Partial<PageAuthOptions> = {}) {
     log:        (line) => lines.push(line),
     ...options,
   });
-  return { run, lines, questions, calls: fake.calls, out: () => lines.join('\n') };
+  return { run, lines, questions, fetch: fake.fetch, calls: fake.calls, out: () => lines.join('\n') };
 }
 
 const saved = () => JSON.parse(fs.readFileSync(TOKENS, 'utf8')).facebook;
@@ -169,4 +171,143 @@ test('no page at all is an error that names --page', async () => {
   const run = setup({ listed: [], scopes: [] });
   await assert.rejects(run.run(), /No pages found.*--page <id>/s);
   assert.equal(fs.existsSync(TOKENS), false);
+});
+
+// A login saved by another command while this one waits on Facebook or on the answer.
+const store = () => JSON.parse(fs.readFileSync(TOKENS, 'utf8'));
+const yt = { refresh_token: 'yt-refresh' };
+const twoPages: World = { listed: [ALPHA, BETA], scopes: [] };
+
+/** Answer "1", after another command has written the token store. */
+const answerAfter = (other: object) => async () => {
+  write('.secrets/tokens.json', other);
+  return '1';
+};
+
+for (const [label, before, meanwhile] of [
+  ['a YouTube login', { facebook: {} }, { facebook: {}, youtube: { main: yt } }],
+  ['another Facebook alias', { facebook: {} }, { facebook: { other: alias(GAMMA) } }],
+  ['a token file that did not exist', null, { youtube: { main: yt }, facebook: { other: alias(GAMMA) } }],
+] as const) {
+  test(`${label} saved while the page question waits is kept`, async () => {
+    if (before) write('.secrets/tokens.json', before);
+    const run = setup(twoPages, { ask: answerAfter(meanwhile) });
+    await run.run();
+    const { 'alpha-studio': added, ...others } = store().facebook;
+    assert.equal(added.page_id, '201');
+    assert.deepEqual({ ...store(), facebook: others }, meanwhile);
+  });
+}
+
+test('the replaced page is the one in the file at the save', async () => {
+  seed({ shop: alias(ALPHA) });
+  const run = setup(twoPages, { name: 'shop', ask: answerAfter({ facebook: { shop: alias(GAMMA) } }) });
+  await run.run();
+  assert.match(run.out(), /Replaced: page "Gamma Garden" \(203\)/);
+});
+
+test('an alias removed while the page question waits is reported as new', async () => {
+  seed({ shop: alias(BETA) });
+  const run = setup(twoPages, { name: 'shop', ask: answerAfter({ facebook: {} }) });
+  await run.run();
+  assert.match(run.out(), /Replaced: nothing \(new alias\)/);
+});
+
+/** A setup where another command writes the token store while Facebook answers `route`. */
+function savedDuring(route: string, other: object, world: World, options: Partial<PageAuthOptions> = {}) {
+  const inner = createGraph(setup(world).fetch);
+  const meanwhile = (requested: string) => {
+    if (requested === route) write('.secrets/tokens.json', other);
+  };
+  const graph: Graph = {
+    ...inner,
+    request: (path, opts) => { meanwhile(path); return inner.request(path, opts); },
+    list:    (path, opts) => { meanwhile(path); return inner.list(path, opts); },
+  };
+  return setup(world, { ...options, graph });
+}
+
+for (const [label, route, world, options] of [
+  ['the page list is read', '/me/accounts', { listed: [ALPHA], scopes: [] }, {}],
+  ['--page is read', '/201', { listed: [], scopes: [], byId: { '201': ALPHA } }, { pageId: '201' }],
+] as Array<[string, string, World, Partial<PageAuthOptions>]>) {
+  test(`a login saved while ${label} is kept`, async () => {
+    seed({});
+    const run = savedDuring(route, { youtube: { main: yt }, facebook: { other: alias(GAMMA) } }, world, options);
+    await run.run();
+    assert.deepEqual(store().youtube, { main: yt });
+    assert.deepEqual(Object.keys(store().facebook), ['other', 'alpha-studio']);
+  });
+}
+
+test('a lone page is not taken over an alias that changed page while the list was read', async () => {
+  seed({ shop: alias(ALPHA) });
+  const run = savedDuring('/me/accounts', { facebook: { shop: alias(BETA) } },
+    { listed: [ALPHA], scopes: [] }, { name: 'shop' });
+  await assert.rejects(run.run(), /no terminal to ask/);
+  assert.equal(saved().shop.page_id, '202');
+});
+
+test('input ending at the page question saves nothing', async () => {
+  const input = new PassThrough();
+  input.end();
+  const run = setup(twoPages, { ask: (q) => askLine(q, input, new PassThrough()) });
+  await assert.rejects(run.run(), /Input ended before an answer was given\. Nothing saved\./);
+  assert.equal(fs.existsSync(TOKENS), false);
+});
+
+// Facebook may echo what it was sent. These values match no generic token pattern.
+const echo = `refused for ${SHORT} and ${LONG} with ${APP.app_secret}`;
+const refusal = () => ({ error: { message: echo, code: 190 } });
+
+function refused(routes: Record<string, () => object>) {
+  const fake = fakeFetch({ '/oauth/access_token': () => ({ access_token: LONG }), ...routes });
+  const lines: string[] = [];
+  const run = (graph = createGraph(fake.fetch), options: Partial<PageAuthOptions> = {}) =>
+    authorizePage({ graph, app: APP, shortToken: SHORT, ask: null, log: (l) => lines.push(l), ...options });
+  return { run, lines, fetch: fake.fetch };
+}
+
+function assertHidden(err: Error, lines: string[]): boolean {
+  assert.match(err.message, /refused for \[redacted\]/);
+  assertNoSecrets(`${err.message}\n${lines.join('\n')}`);
+  return true;
+}
+
+test('a refused exchange puts no credential in the error or the log', async () => {
+  // No long-lived token exists yet, so the reply can only echo what was sent.
+  const { run, lines } = refused({
+    '/oauth/access_token': () => ({ error: { message: `refused for ${SHORT} with ${APP.app_secret}`, code: 190 } }),
+  });
+  await assert.rejects(run(), (err: Error) => assertHidden(err, lines));
+});
+
+test('a refused page list puts no credential in the error or the log', async () => {
+  const { run, lines } = refused({ '/me/accounts': refusal });
+  await assert.rejects(run(), (err: Error) => assertHidden(err, lines));
+});
+
+test('a page that is refused by id is logged without credentials', async () => {
+  const { run, lines } = refused({
+    '/me/accounts': () => ({ data: [ALPHA] }),
+    '/debug_token': () => ({ data: { granular_scopes: [{ scope: 'pages_show_list', target_ids: ['909'] }] } }),
+    '/909':         refusal,
+  });
+  await run();
+  assert.match(lines.join('\n'), /Could not read page 909: Facebook: refused for \[redacted\]/);
+  assertNoSecrets(lines.join('\n'));
+});
+
+// The request helper also registers a token it sends, so the stand-in here refuses
+// before sending: only what authorizePage registered itself can be removed.
+test('the long-lived token is hidden as soon as it is received', async () => {
+  const { run, lines, fetch } = refused({});
+  const inner = createGraph(fetch);
+  const graph: Graph = {
+    ...inner,
+    request: (route, opts) => route === '/203'
+      ? Promise.reject(new Error(inner.redact(echo)))
+      : inner.request(route, opts),
+  };
+  await assert.rejects(run(graph, { pageId: '203' }), (err: Error) => assertHidden(err, lines));
 });

@@ -36,9 +36,6 @@ export async function authorizePage(options: PageAuthOptions): Promise<void> {
   graph.hide(userToken);
   log('Long-lived user token obtained ✓');
 
-  const store = await loadTokens();
-  const saved = store.facebook ?? {};
-
   let page: Page;
   if (pageId) {
     page = await readPage(graph, pageId, userToken);
@@ -46,13 +43,15 @@ export async function authorizePage(options: PageAuthOptions): Promise<void> {
     log('Fetching granted pages…');
     const granted = await listGrantedPages(graph, userToken, app);
     reportGaps(granted, log);
-    page = await choosePage(granted, saved, options);
+    page = await choosePage(granted, (await loadTokens()).facebook ?? {}, options);
   }
 
   const alias = name ?? slugify(page.name) ?? 'default';
-  const previous = saved[alias];
+  // Read again just before writing, so a login saved while this command waited is kept.
+  const store = await loadTokens();
+  const previous = store.facebook?.[alias];
   store.facebook = {
-    ...saved,
+    ...store.facebook,
     [alias]: { page_id: page.id, page_token: page.access_token, page_name: page.name },
   };
   await saveTokens(store);

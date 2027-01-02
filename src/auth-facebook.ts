@@ -7,24 +7,17 @@
  * stored in .secrets/tokens.json (see page-choice.ts).
  */
 
-import * as readline from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
 import { loadFbAppCreds } from './tokens.js';
 import { createGraph } from './facebook-live.js';
 import { authorizePage } from './page-choice.js';
+import { askLine } from './prompt.js';
 import { commandArgs, parseAuthFacebookFlags } from './flags.js';
 import { errMsg } from './format.js';
 
 const graph = createGraph();
 
-async function question(text: string): Promise<string> {
-  const rl = readline.createInterface({ input, output });
-  try {
-    return await rl.question(text);
-  } finally {
-    rl.close();
-  }
-}
+const question = (text: string): Promise<string> => askLine(text, input, output);
 
 async function main(): Promise<void> {
   const flags = parseAuthFacebookFlags(commandArgs(process.argv, 'auth', 'facebook'));
