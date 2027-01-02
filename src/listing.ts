@@ -135,6 +135,14 @@ export function selectRows(
   return { rows: sorted, unknownTime: unknown.size };
 }
 
+/**
+ * The rows `list` shows. With `--online`, `--channel` was already applied when the
+ * sites were read, and a hand upload has no channel in its item name.
+ */
+export function selectListed(rows: ListRow[], flags: ListFlags): { rows: ListRow[]; unknownTime: number } {
+  return selectRows(rows, flags.online ? { ...flags, channel: undefined } : flags);
+}
+
 /** The table `list` prints; the header names the timezone of both times. */
 export function renderRows(rows: ListRow[], timeZone: string, online = false): string {
   const time = (date: Date | null): string => (date ? formatDateTime(date) : '—');

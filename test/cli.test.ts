@@ -151,3 +151,22 @@ test('auth facebook exits 1 and says so when input ends at the token question', 
   assert.equal(result.status, 1, result.stdout);
   assert.match(result.stderr, /auth:facebook failed: Input ended before an answer was given\. Nothing saved\./);
 });
+
+test('update has its own help, rejects unknown flags and refuses a bad saved file', () => {
+  assert.match(spoolcast('update', '--help').stdout, /^spoolcast update - /);
+  const flag = spoolcast('update', 'chan', '--wrtie');
+  assert.equal(flag.status, 1);
+  assert.match(flag.stderr, /Unknown option '--wrtie'/);
+  const restored = spoolcast('update', '--restore', path.join(HOME, 'queue/chan/clip.json'), '--write');
+  assert.equal(restored.status, 1);
+  assert.match(restored.stderr, /update failed: Not a saved file of update, nothing was done/);
+});
+
+test('update on a video that was never uploaded exits 0 and writes nothing', () => {
+  const home = homeWith({ 'queue/chan/_meta.json': { targets: ['youtube'] }, 'queue/chan/clip.mp4': '', 'queue/chan/clip.json': meta });
+  const files = tree(home);
+  const result = spawnCli(['update', 'chan', '--write'], { SPOOLCAST_HOME: home });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /chan\/clip youtube: not uploaded/);
+  assert.deepEqual(tree(home), files);
+});

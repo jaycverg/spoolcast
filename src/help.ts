@@ -15,11 +15,15 @@ USAGE
                                                Show queued and uploaded videos. Offline
                                                unless --online
   spoolcast check [<key-or-prefix>]            Compare the posts on each site with the queue
+  spoolcast update <key-or-prefix> [--write]   Preview changing the posts to match the queue;
+                                               --write makes the changes (LIVE)
+  spoolcast update --restore <saved-file> [--write]
+                                               Put back what an update changed
   spoolcast accounts                           Check every saved login
   spoolcast auth youtube [--name <alias>]      Authorize a YouTube channel (needs a browser)
   spoolcast auth facebook [--name <alias>] [--token <token>] [--page <page-id>]
                                                Authorize a Facebook Page
-  spoolcast help [run|list|check|accounts|auth]      Show help (same as <command> --help or -h)
+  spoolcast help [run|list|check|update|accounts|auth]Show help (same as <command> --help or -h)
   spoolcast --version                          Print the installed version
 
 WORKFLOW
@@ -206,6 +210,63 @@ EXIT CODES
      outside the key (a line says what).
 `;
 
+const UPDATE = `spoolcast update - change posts on each site to match the queue files
+
+USAGE
+  spoolcast update <key-or-prefix> [--write]
+  spoolcast update --restore <saved-file> [--write]
+
+  Without --write it is a preview: it reads the posts, shows old -> new and changes
+  nothing. With --write it changes LIVE posts, with no confirmation prompt.
+  <key-or-prefix> is one item key or a folder above it. Unknown options are rejected.
+
+OPTIONS
+  --write                 Send the changes.
+  --restore <saved-file>  Change the posts back to the values in a file an earlier
+                          --write saved. Also a preview without --write.
+  -h, --help              Show this message. Changes nothing.
+
+CHANGED
+  Publish time and description on both sites; title and tags on YouTube. Facebook
+  titles, made for kids, category, format, playlist and thumbnail are never changed:
+  change those on the site. A made-for-kids or Facebook title difference is reported.
+  The YouTube description of a Short keeps its #Shorts line. No subscriber is notified.
+
+SKIPPED
+  Only scheduled posts change. A post is skipped, with the reason, when it is public,
+  unlisted or not scheduled; when its current or new publish time is less than 15
+  minutes away; when Facebook's new time is more than 6 months ahead; or, with
+  --write, when a field about to change was edited on the site after it was read.
+
+SAFETY
+  Before the first change, --write saves the current values of everything it will
+  change to queue/before-update-<time>.json and prints the command that restores
+  them. No earlier saved file is overwritten. If the save fails, nothing is sent.
+  Each post is read again just before it changes, and read back afterwards for up to
+  60 seconds.
+
+RESTORE
+  Same preview, skips and read-back. With --write it first saves the current values
+  to a new file. It does not edit queue files: it lists the ones that still differ,
+  which the next "update --write" would send again.
+
+OUTPUT
+  Each video and target: "no changes", "would change" or "to change" (each field under
+  it), "would be skipped" or "skipped", "not found", "failed" (the upload failed),
+  "not read", "not uploaded", or "file missing, not compared". With --write, then one
+  result per changed post: "updated", "skipped", "not sent", "not confirmed" (the
+  change was sent but did not read back), or "result unknown" (the change was sent and
+  the request failed). After the last two, look with "spoolcast check".
+  One post failing does not stop the rest; running again sends only what still differs.
+
+EXIT CODES
+  0  Preview: every post was read, with or without changes to send.
+     --write: everything that differed was changed and confirmed.
+  1  Something could not be read, failed or is not found, the key matches nothing or
+     a "[skip]" line was printed; or, with --write, a post was skipped, not sent or
+     not confirmed, or a difference remains that update does not change.
+`;
+
 const ACCOUNTS = `spoolcast accounts - check every saved login
 
 USAGE
@@ -225,7 +286,7 @@ EXIT CODES
   1  Something failed or is flagged (a line says what).
 `;
 
-const TOPICS: Record<string, string> = { run: RUN, list: LIST, check: CHECK, accounts: ACCOUNTS, auth: AUTH };
+const TOPICS: Record<string, string> = { run: RUN, list: LIST, check: CHECK, update: UPDATE, accounts: ACCOUNTS, auth: AUTH };
 
 /** Whether the arguments ask for help, in any position (`-h`, `--help`). */
 export function wantsHelp(args: string[]): boolean {

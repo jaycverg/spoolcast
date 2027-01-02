@@ -1,7 +1,7 @@
 /** YouTube Data API access for commands that read or change what is already on the site. */
 
 import { google, type youtube_v3 } from 'googleapis';
-import type { LiveState, LiveVideo } from './diff.js';
+import type { EditableValues, LiveState, LiveVideo } from './diff.js';
 
 export type YouTubeClient = youtube_v3.Youtube;
 
@@ -64,6 +64,44 @@ export async function getYouTubeVideos(youtube: YouTubeClient, ids: string[]): P
     }
   }
   return videos;
+}
+
+/** The writable fields of each part. `videos.update` clears any of these that a sent part leaves out. */
+export const SNIPPET_FIELDS = [
+  'title', 'description', 'tags', 'categoryId', 'defaultLanguage', 'defaultAudioLanguage',
+] as const;
+export const STATUS_FIELDS = [
+  'privacyStatus', 'publishAt', 'license', 'embeddable', 'publicStatsViewable',
+  'selfDeclaredMadeForKids', 'containsSyntheticMedia',
+] as const;
+
+/**
+ * Change a scheduled video. Only a part holding a change is sent, and it is sent
+ * whole: the values not being changed come from `video`, which must be a fresh read.
+ */
+export async function updateYouTubeVideo(
+  youtube: YouTubeClient,
+  video: YouTubeVideo,
+  values: EditableValues,
+): Promise<void> {
+  const { publishAt, ...text } = values;
+  const part: string[] = [];
+  const requestBody: youtube_v3.Schema$Video = { id: video.id };
+  if (Object.keys(text).length > 0) {
+    part.push('snippet');
+    requestBody.snippet = { ...present(video.resource.snippet, SNIPPET_FIELDS), ...text };
+  }
+  if (publishAt !== undefined) {
+    part.push('status');
+    requestBody.status = { ...present(video.resource.status, STATUS_FIELDS), privacyStatus: 'private', publishAt };
+  }
+  await youtube.videos.update({ part, requestBody });
+}
+
+/** The listed fields the resource has; none is made up. */
+function present(source: object | undefined, fields: readonly string[]): Record<string, unknown> {
+  const values = (source ?? {}) as Record<string, unknown>;
+  return Object.fromEntries(fields.flatMap((field) => (values[field] == null ? [] : [[field, values[field]]])));
 }
 
 /** Every upload of the login's channel, plus the given ids its uploads list does not hold. */

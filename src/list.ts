@@ -4,7 +4,7 @@ import { PATHS } from './config.js';
 import { scanQueue } from './queue.js';
 import { loadState, migrateLedgerKeys } from './state.js';
 import { commandArgs, parseListFlags } from './flags.js';
-import { buildRows, renderRows, selectRows } from './listing.js';
+import { buildRows, renderRows, selectListed } from './listing.js';
 import { errMsg, localTimeZone, redact } from './format.js';
 import { addLive } from './online.js';
 import { connectSites } from './connect.js';
@@ -38,8 +38,7 @@ async function main(): Promise<void> {
     rows = live.rows;
     problems = [...problems, ...live.problems];
   }
-  // `--channel` is already applied online, where a hand upload has no channel in its name.
-  const selected = selectRows(rows, flags.online ? { ...flags, channel: undefined } : flags);
+  const selected = selectListed(rows, flags);
 
   if (selected.rows.length === 0) console.log('Nothing to list.');
   else console.log(renderRows(selected.rows, localTimeZone(), flags.online));

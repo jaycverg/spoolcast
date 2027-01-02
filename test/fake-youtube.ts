@@ -7,6 +7,8 @@ export interface FakeYouTube {
   client: YouTubeClient;
   /** The ids of each `videos.list` call. */
   reads:  string[][];
+  /** The request of each `videos.update` call. */
+  updates: Array<{ part: string[]; requestBody: youtube_v3.Schema$Video }>;
 }
 
 /** `uploads` are the pages of the uploads playlist; `videos` is what exists, by id. */
@@ -15,6 +17,7 @@ export function fakeYouTube(
   uploads: string[][] = [Object.keys(videos)],
 ): FakeYouTube {
   const reads: string[][] = [];
+  const updates: FakeYouTube['updates'] = [];
   const client = {
     channels: {
       list: async () => ({ data: { items: [{ contentDetails: { relatedPlaylists: { uploads: 'UU1' } } }] } }),
@@ -31,9 +34,20 @@ export function fakeYouTube(
     videos: {
       list: async ({ id }: { id: string[] }) => {
         reads.push(id);
-        return { data: { items: id.filter((i) => videos[i]).map((i) => ({ id: i, ...videos[i] })) } };
+        return { data: { items: id.filter((i) => videos[i]).map((i) => structuredClone({ id: i, ...videos[i] })) } };
+      },
+      // Like the API, a sent part is replaced: what the request leaves out is gone.
+      update: async ({ part, requestBody }: FakeYouTube['updates'][number]) => {
+        updates.push(structuredClone({ part, requestBody }));
+        const video = videos[requestBody.id!] as Record<string, Record<string, unknown>>;
+        for (const name of part) {
+          const readOnly = name === 'snippet' ? ['publishedAt'] : ['uploadStatus', 'madeForKids'];
+          const kept = Object.entries(video[name]!).filter(([key]) => readOnly.includes(key));
+          video[name] = { ...structuredClone(requestBody[name as 'snippet']!), ...Object.fromEntries(kept) };
+        }
+        return { data: {} };
       },
     },
   } as unknown as YouTubeClient;
-  return { client, reads };
+  return { client, reads, updates };
 }

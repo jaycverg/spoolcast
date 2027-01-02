@@ -2,7 +2,7 @@
 
 import { FB_GRAPH_BASE } from './config.js';
 import { errMsg, redact } from './format.js';
-import type { LiveState, LiveVideo } from './diff.js';
+import type { EditableValues, LiveState, LiveVideo } from './diff.js';
 import type { FacebookAccount } from './tokens.js';
 
 export interface GraphOptions {
@@ -268,6 +268,25 @@ export async function getFacebookVideos(
 ): Promise<Map<string, LiveVideo>> {
   const schedule = await scheduledTimes(graph, account);
   return toVideos(await readNodes(graph, account.page_token, ids), schedule);
+}
+
+/**
+ * Change a scheduled video's publish time and/or description. Titles are not changed.
+ * @throws If Facebook refuses, or does not answer that it succeeded.
+ */
+export async function updateFacebookVideo(
+  graph: Graph,
+  account: FacebookAccount,
+  id: string,
+  { publishAt, description }: EditableValues,
+): Promise<void> {
+  const params: Record<string, string> = {};
+  if (publishAt !== undefined) params['scheduled_publish_time'] = String(Math.floor(Date.parse(publishAt) / 1000));
+  if (description !== undefined) params['description'] = description;
+  const reply = await graph.request<{ success?: boolean }>(`/${id}`, {
+    method: 'POST', token: account.page_token, params,
+  });
+  if (reply.success !== true) throw new GraphError('Facebook did not answer that the change succeeded.');
 }
 
 /** Every published and scheduled video of the Page, plus the given ids those lists lack. */

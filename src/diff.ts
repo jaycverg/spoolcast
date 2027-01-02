@@ -32,6 +32,17 @@ export interface LiveVideo {
   url:            string;
 }
 
+/** The values of a post that `update` can change. */
+export interface EditableValues {
+  /** ISO 8601. */
+  publishAt?:   string;
+  title?:       string;
+  description?: string;
+  tags?:        string[];
+}
+
+export type EditableField = keyof EditableValues;
+
 export type Field = 'publish time' | 'title' | 'description' | 'tags' | 'made for kids' | 'processing' | 'state';
 
 export interface Difference {

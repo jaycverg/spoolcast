@@ -3,7 +3,7 @@ import { write } from './setup.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { scanQueue, matchesKey } from '../src/queue.js';
-import { buildRows, renderRows, selectRows } from '../src/listing.js';
+import { selectListed, buildRows, renderRows, selectRows } from '../src/listing.js';
 import type { Ledger } from '../src/state.js';
 
 write('queue/chan/_meta.json', { targets: ['youtube', 'facebook'] });
@@ -80,4 +80,14 @@ test('matchesKey takes an exact key or a folder above it, not a name prefix', ()
   assert.equal(matchesKey('a/b/c', 'a/b/c'), true);
   assert.equal(matchesKey('a/b/c', 'a/b'), true);
   assert.equal(matchesKey('a/bc', 'a/b'), false);
+});
+
+test('hand uploads stay listed under --channel once the sites were narrowed to it', () => {
+  const row = (item: string) => ({
+    item, target: 'youtube', state: 'public' as const, uploadedAt: null,
+    publishAt: new Date('2027-01-01T00:00:00Z'), title: '', link: '', online: true,
+  });
+  const rows = [row('chan/a'), row('by hand')];
+  assert.deepEqual(selectListed(rows, { channel: 'chan', online: true }).rows.map((r) => r.item), ['by hand', 'chan/a']);
+  assert.deepEqual(selectListed(rows, { channel: 'chan' }).rows.map((r) => r.item), ['chan/a']);
 });

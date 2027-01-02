@@ -30,18 +30,25 @@ interface Wanted {
   videoId: string;
 }
 
+/** An uploaded video that was read from its site, with what the queue says for it. */
+export interface ReadPost extends Wanted {
+  account: string;
+  video:   LiveVideo;
+}
+
 /**
- * One line for each video and target under `prefix` (all without one). Each account
- * is read once. `problems` holds why something could not be read.
+ * One line for each video and target under `prefix` (all without one), and what the
+ * site holds for those that were uploaded. Each account is read once. A line with a
+ * post in `posts` still has the status "not read", for the caller to set.
+ * `problems` holds why something could not be read.
  * @throws If `prefix` names nothing in the queue or the ledger.
  */
-export async function checkVideos(
+export async function readPosts(
   items: QueuedItem[],
   ledger: Ledger,
   sites: Sites,
-  now: Date,
   prefix?: string,
-): Promise<{ lines: CheckLine[]; problems: string[] }> {
+): Promise<{ lines: CheckLine[]; posts: Map<CheckLine, ReadPost>; problems: string[] }> {
   const byKey = new Map(items.map((item) => [item.key, item]));
   const keys = [...new Set([...byKey.keys(), ...Object.keys(ledger)])]
     .filter((key) => prefix === undefined || matchesKey(key, prefix))
@@ -96,6 +103,7 @@ export async function checkVideos(
     }
   }
 
+  const posts = new Map<CheckLine, ReadPost>();
   for (const [account, wanted] of accounts) {
     let videos: Map<string, LiveVideo>;
     try {
@@ -105,15 +113,27 @@ export async function checkVideos(
       problems.push(`could not read ${targets}: ${errMsg(err)}`);
       continue;
     }
-    for (const { line, target, meta, videoId } of wanted) {
-      const video = videos.get(videoId);
-      if (!video) {
-        line.status = 'not found';
-        continue;
-      }
-      line.differences = compareVideo(meta, target.platform, video, now);
-      line.status = line.differences.length ? 'differs' : 'matches';
+    for (const one of wanted) {
+      const video = videos.get(one.videoId);
+      if (video) posts.set(one.line, { ...one, account, video });
+      else one.line.status = 'not found';
     }
+  }
+  return { lines, posts, problems };
+}
+
+/** One line for each video and target under `prefix`, comparing the uploaded ones. */
+export async function checkVideos(
+  items: QueuedItem[],
+  ledger: Ledger,
+  sites: Sites,
+  now: Date,
+  prefix?: string,
+): Promise<{ lines: CheckLine[]; problems: string[] }> {
+  const { lines, posts, problems } = await readPosts(items, ledger, sites, prefix);
+  for (const [line, { target, meta, video }] of posts) {
+    line.differences = compareVideo(meta, target.platform, video, now);
+    line.status = line.differences.length ? 'differs' : 'matches';
   }
   return { lines, problems };
 }
@@ -133,18 +153,24 @@ export function renderCheck(lines: CheckLine[]): string {
 
 /** Long texts are shown at their first line that differs. */
 function describe({ field, queue, site }: Difference): string {
-  const [ours, theirs] = [queue.split(/\r\n?|\n/), site.split(/\r\n?|\n/)];
-  if (ours.length === 1 && theirs.length === 1) return `${field}: queue ${quote(queue)} | site ${quote(site)}`;
+  const { line, left, right } = firstDifference(queue, site);
+  return `${field}${line ? `, line ${line}` : ''}: queue ${left} | site ${right}`;
+}
+
+/**
+ * Two texts quoted for one line of output. Texts of several lines are cut to the
+ * first line that differs, whose number is `line`.
+ */
+export function firstDifference(a: string, b: string): { line?: number; left: string; right: string } {
+  const [ours, theirs] = [a.split(/\r\n?|\n/), b.split(/\r\n?|\n/)];
+  if (ours.length === 1 && theirs.length === 1) return { left: quote(a), right: quote(b) };
   let at = 0;
   while (at < ours.length - 1 && at < theirs.length - 1 && ours[at]!.trimEnd() === theirs[at]!.trimEnd()) at++;
-  const line = (lines: string[]): string => {
-    const same = ours[at]!.trimEnd() === theirs[at]!.trimEnd();
-    // Equal up to the shorter text's end: show what the longer one adds.
-    const text = same ? lines[at + 1] : lines[at];
-    return text === undefined ? '(ends)' : quote(text);
-  };
-  const number = ours[at]!.trimEnd() === theirs[at]!.trimEnd() ? at + 2 : at + 1;
-  return `${field}, line ${number}: queue ${line(ours)} | site ${line(theirs)}`;
+  const same = ours[at]!.trimEnd() === theirs[at]!.trimEnd();
+  // Equal up to the shorter text's end: show what the longer one adds.
+  const shown = same ? at + 1 : at;
+  const line = (lines: string[]): string => (lines[shown] === undefined ? '(ends)' : quote(lines[shown]));
+  return { line: shown + 1, left: line(ours), right: line(theirs) };
 }
 
 const quote = (text: string): string => JSON.stringify(text);
