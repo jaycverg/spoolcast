@@ -39,7 +39,7 @@ export interface ResolvedAccount<T> {
 export async function loadTokens(): Promise<TokenStore> {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(await fs.readFile(PATHS.tokens, 'utf8'));
+    parsed = parseSecret(await fs.readFile(PATHS.tokens, 'utf8'), PATHS.tokens);
   } catch (err: unknown) {
     if (isNodeError(err) && err.code === 'ENOENT') return {};
     throw err;
@@ -158,7 +158,7 @@ export async function loadGoogleClient(): Promise<{
     }
     throw err;
   }
-  const parsed = JSON.parse(raw) as { installed?: { client_id: string; client_secret: string; redirect_uris: string[] } };
+  const parsed = parseSecret(raw, PATHS.googleClient) as { installed?: { client_id: string; client_secret: string; redirect_uris: string[] } };
   const creds = parsed.installed;
   if (!creds?.client_id || !creds.client_secret) {
     throw new Error('google-client.json is malformed — expected top-level "installed" key.');
@@ -177,7 +177,7 @@ export async function loadFbAppCreds(): Promise<{ app_id: string; app_secret: st
 
   try {
     const raw = await fs.readFile(PATHS.fbApp, 'utf8');
-    const parsed = JSON.parse(raw) as { app_id?: string; app_secret?: string };
+    const parsed = parseSecret(raw, PATHS.fbApp) as { app_id?: string; app_secret?: string };
     if (!parsed.app_id || !parsed.app_secret) {
       throw new Error('fb-app.json must contain "app_id" and "app_secret".');
     }
@@ -190,6 +190,18 @@ export async function loadFbAppCreds(): Promise<{ app_id: string; app_secret: st
       );
     }
     throw err;
+  }
+}
+
+/**
+ * Parse a credentials file. Node's JSON error quotes part of the text, which can be
+ * part of a token or secret, so the error here names the file and nothing else.
+ */
+function parseSecret(raw: string, file: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw new Error(`${file} is not valid JSON.`);
   }
 }
 

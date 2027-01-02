@@ -176,7 +176,8 @@ the ledger stays `youtube`/`facebook` regardless of format.
     `defaultAudioLanguage` becoming `en-US`, is announced in the preview.
 16. **Only a definite answer means `not found`** (Facebook error 100/33, or an id absent from a
     successful YouTube reply). Any other error is `could not read`.
-17. **No token or app secret in any output**: errors go through `redact`.
+17. **No token or app secret in any output**: errors go through `redact` in `list`, `check`,
+    `update`, `accounts` and `auth facebook`. `run` and `auth youtube` do not yet.
 
 ## Secrets & git
 

@@ -182,6 +182,19 @@ test('update exits 1 for a failed upload', () => {
   assert.match(result.stdout, /chan\/clip youtube: failed \(boom\)/);
 });
 
+test('list, check and update exit 1 when a channel folder has no meta file', () => {
+  const home = homeWith({
+    'queue/chan/_meta.json': { targets: ['youtube'] }, 'queue/chan/clip.mp4': '', 'queue/chan/clip.json': meta,
+    'queue/bare/clip.mp4': '',
+  });
+  for (const args of [['list'], ['check'], ['update', 'chan']]) {
+    const result = spawnCli(args, { SPOOLCAST_HOME: home });
+    assert.equal(result.status, 1, `${args[0]}: ${result.stdout}${result.stderr}`);
+    assert.match(result.stderr, /^\[skip\] bare: /m, args[0]);
+    assert.match(result.stdout, /chan\/clip[ :]/, args[0]);
+  }
+});
+
 test('the overview separates every usage line from its description', () => {
   assert.match(spoolcast('--help').stdout, /\n {2}spoolcast help \[run\|list\|check\|update\|accounts\|auth\]\n +Show help/);
 });

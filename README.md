@@ -236,7 +236,8 @@ spoolcast update mychannel/my-video --write    # make the changes, with no confi
   Facebook titles, made for kids, category, format, playlist and thumbnail are changed on the
   site itself.
 - Only scheduled posts change. A post that is public, not scheduled, or within 15 minutes of
-  publishing is skipped, as is one that was edited on the site while the command ran.
+  publishing is skipped, as is one that was edited on the site while the command ran. So is one
+  whose new time is less than 15 minutes away or, on Facebook, more than 6 months ahead.
 - `--write` first saves the old values to `queue/before-update-<time>.json` and prints the command
   to put them back:
 

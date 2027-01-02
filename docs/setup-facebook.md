@@ -145,7 +145,7 @@ non-conforming file fails at upload and is recorded as `failed`:
 | `Page <id> gave no Page token` | Your account cannot manage that Page. Check the id, and that you are an admin. |
 | `Nothing saved: there is no terminal to ask which page to use` | Run again with `--page <id>`, using an id from the list it printed. |
 | `Missing FB app credentials` | `FB_APP_ID`/`FB_APP_SECRET` not exported and no `.secrets/fb-app.json`. See step 2. |
-| `Long-lived token exchange failed` | Wrong app id/secret, or the short-lived token was already expired (>~1h). Generate a fresh token (step 3) and retry. |
+| `auth:facebook failed: Facebook: <message> (code <n>)` after `Exchanging for a long-lived user token…` | Wrong app id/secret, or the short-lived token was already expired (>~1h). Generate a fresh token (step 3) and retry. |
 | Reel upload fails with a spec error | The clip violates the Reels requirements above (aspect/duration/resolution). Re-export and retry — the ledger will retry just that target. |
 | Scheduled time rejected | Facebook requires the schedule to be **10 min – 6 months** in the future. Adjust `publishAt`. |
 

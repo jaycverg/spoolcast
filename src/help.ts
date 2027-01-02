@@ -65,6 +65,10 @@ VIDEO METADATA  (<video>.json)
 
 MORE
   spoolcast run --help
+  spoolcast list --help
+  spoolcast check --help
+  spoolcast update --help
+  spoolcast accounts --help
   spoolcast auth --help
   https://github.com/jaycverg/spoolcast
 `;

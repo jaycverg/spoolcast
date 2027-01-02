@@ -776,6 +776,16 @@ test('only an unset audio language becoming en-US with a text change is expected
     assert.equal((await update(w, true)).ok, false, name);
     assert.match(w.text(), /youtube: updated \(but these also changed on the site: defaultAudioLanguage\)/, name);
   }
+
+  // en-US is expected of the audio language only, not of another setting.
+  const w = unspoken((v) => { v.snippet!.title = 'Old'; });
+  const send = w.deps.sites.update;
+  w.deps.sites.update = async (...args) => {
+    await send(...args);
+    w.yt['y-clip']!.snippet!.defaultLanguage = 'en-US';
+  };
+  assert.equal((await update(w, true)).ok, false, w.text());
+  assert.match(w.text(), /youtube: updated \(but these also changed on the site: defaultLanguage\)/);
 });
 
 test('--restore says YouTube will set the audio language too', LIMIT, async () => {
