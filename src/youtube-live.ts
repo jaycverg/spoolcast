@@ -66,13 +66,20 @@ export async function getYouTubeVideos(youtube: YouTubeClient, ids: string[]): P
   return videos;
 }
 
-/** The writable fields of each part. `videos.update` clears any of these that a sent part leaves out. */
+/**
+ * The writable fields of each part that an update resends. A sent part that leaves one
+ * out does not keep it as it was in every case: Google clears some, resets some to a
+ * default and keeps others. An unset `defaultAudioLanguage` becomes "en-US".
+ *
+ * Leaving out `selfDeclaredMadeForKids` or `containsSyntheticMedia` keeps the current
+ * value. The second is not listed: `videos.list` never returns it.
+ */
 export const SNIPPET_FIELDS = [
   'title', 'description', 'tags', 'categoryId', 'defaultLanguage', 'defaultAudioLanguage',
 ] as const;
 export const STATUS_FIELDS = [
   'privacyStatus', 'publishAt', 'license', 'embeddable', 'publicStatsViewable',
-  'selfDeclaredMadeForKids', 'containsSyntheticMedia',
+  'selfDeclaredMadeForKids',
 ] as const;
 
 /**

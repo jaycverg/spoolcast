@@ -48,6 +48,7 @@ export function fakeYouTube(
           const readOnly = name === 'snippet' ? ['publishedAt'] : ['uploadStatus', 'madeForKids'];
           const kept = Object.entries(video[name]!).filter(([key]) => readOnly.includes(key));
           video[name] = { ...structuredClone(requestBody[name as 'snippet']!), ...Object.fromEntries(kept) };
+          if (name === 'snippet') video[name]!['defaultAudioLanguage'] ??= 'en-US';
         }
         return { data: {} };
       },

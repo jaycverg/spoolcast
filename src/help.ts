@@ -237,6 +237,9 @@ CHANGED
   not finished are reported and left as they are.
   A long description is shown as every line that changes, old -> new.
   The YouTube description of a Short keeps its #Shorts line. No subscriber is notified.
+  Changing the title, description or tags of a YouTube video that has no audio language
+  makes YouTube set it to US English. That cannot be undone here; the preview says so
+  for each such video.
 
 SKIPPED
   Only scheduled posts change. A post is skipped, with the reason, when it is public,

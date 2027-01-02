@@ -50,8 +50,7 @@ const resource = (): youtube_v3.Schema$Video => ({
   status: {
     privacyStatus: 'private', publishAt: DUE, uploadStatus: 'processed', license: 'creativeCommon',
     embeddable: true, publicStatsViewable: false, selfDeclaredMadeForKids: false, madeForKids: false,
-    containsSyntheticMedia: true,
-  } as youtube_v3.Schema$VideoStatus,
+  },
 });
 
 interface Reel { title: string; description: string; at: number; published: boolean }
@@ -171,8 +170,8 @@ test('--write saves the old values, sends whole parts and reads them back', LIMI
       },
       status: {
         privacyStatus: 'private', publishAt: new Date(DUE).toISOString(), license: 'creativeCommon',
-        embeddable: true, publicStatsViewable: false, selfDeclaredMadeForKids: false, containsSyntheticMedia: true,
-      } as youtube_v3.Schema$VideoStatus,
+        embeddable: true, publicStatsViewable: false, selfDeclaredMadeForKids: false,
+      },
     },
   }]);
   assert.deepEqual(w.posts().map((c) => [c.path, c.body, c.authorization]), [[
@@ -212,7 +211,6 @@ test('only the part holding a change is sent, with its other values as they were
     const now = w.yt['y-clip']!;
     assert.equal(now.snippet!.categoryId, '27', name);
     assert.equal(now.snippet!.defaultAudioLanguage, 'en-PH', name);
-    assert.equal((now.status as Record<string, unknown>)['containsSyntheticMedia'], true, name);
     assert.equal(now.status!.license, 'creativeCommon', name);
     assert.equal(w.posts().length, 0, name);
   }
@@ -712,4 +710,91 @@ test('a failed YouTube request does not show the refresh token', LIMIT, async ()
   w.youtube.client.videos.update = (async () => { throw new Error('invalid_grant for yt-refresh-token'); }) as never;
   assert.equal((await update(w, true)).ok, false);
   assert.match(w.text(), /youtube: result unknown \(.*invalid_grant for \[redacted\]\)/);
+});
+
+const AUDIO = /^ {2}YouTube will set the audio language to US English because none is set; this cannot be undone here$/gm;
+const audioLines = (w: World) => w.text().match(AUDIO)?.length ?? 0;
+
+/** chan/clip without an audio language, and `edit` made to its YouTube post. */
+function unspoken(edit: (video: youtube_v3.Schema$Video) => void): World {
+  const w = world();
+  delete w.yt['y-clip']!.snippet!.defaultAudioLanguage;
+  edit(w.yt['y-clip']!);
+  return w;
+}
+
+test('a text change to a video with no audio language says YouTube will set one', LIMIT, async () => {
+  const cases: Array<[string, (v: youtube_v3.Schema$Video) => void]> = [
+    ['title', (v) => { v.snippet!.title = 'Old'; }],
+    ['description', (v) => { v.snippet!.description = 'Old'; }],
+    ['tags', (v) => { v.snippet!.tags = ['a']; }],
+  ];
+  for (const [name, edit] of cases) {
+    const w = unspoken(edit);
+    assert.deepEqual(await update(w, false), { ok: true, problems: [] }, name);
+    assert.equal(audioLines(w), 1, name);
+    w.out.length = 0;
+    assert.deepEqual(await update(w, true), { ok: true, problems: [] }, `${name}: ${w.text()}`);
+    assert.equal(audioLines(w), 1, name);
+    assert.match(w.text(), /chan\/clip youtube: updated\n\n1 no changes; 1 updated$/, name);
+    assert.equal(w.yt['y-clip']!.snippet!.defaultAudioLanguage, 'en-US', name);
+  }
+});
+
+test('the audio language line is left out when none would be set', LIMIT, async () => {
+  const cases: Array<[string, World]> = [
+    ['time only', unspoken((v) => { v.status!.publishAt = LATER; })],
+    ['no change', unspoken(() => {})],
+    ['skipped', unspoken((v) => { v.snippet!.title = 'Old'; v.status!.privacyStatus = 'public'; })],
+  ];
+  const set = world();
+  stale(set);
+  cases.push(['a language is set', set]);
+  const facebook = unspoken(() => {});
+  facebook.fb['f-clip']!.description = 'Old';
+  cases.push(['facebook only', facebook]);
+  for (const [name, w] of cases) {
+    await update(w, false);
+    assert.equal(audioLines(w), 0, `${name}: ${w.text()}`);
+  }
+});
+
+test('only an unset audio language becoming en-US with a text change is expected', LIMIT, async () => {
+  const cases: Array<[string, string | undefined, string, (v: youtube_v3.Schema$Video) => void]> = [
+    ['another language appears', undefined, 'fr', (v) => { v.snippet!.title = 'Old'; }],
+    ['a set language changes', 'en-PH', 'en-US', (v) => { v.snippet!.title = 'Old'; }],
+    ['only the time was sent', undefined, 'en-US', (v) => { v.status!.publishAt = LATER; }],
+  ];
+  for (const [name, from, to, edit] of cases) {
+    const w = unspoken(edit);
+    if (from) w.yt['y-clip']!.snippet!.defaultAudioLanguage = from;
+    const send = w.deps.sites.update;
+    w.deps.sites.update = async (...args) => {
+      await send(...args);
+      w.yt['y-clip']!.snippet!.defaultAudioLanguage = to;
+    };
+    assert.equal((await update(w, true)).ok, false, name);
+    assert.match(w.text(), /youtube: updated \(but these also changed on the site: defaultAudioLanguage\)/, name);
+  }
+});
+
+test('--restore says YouTube will set the audio language too', LIMIT, async () => {
+  const w = unspoken(() => {});
+  const file = await savePosts(w.saveDir, [
+    { item: 'chan/clip', target: 'youtube', videoId: 'y-clip', values: { title: 'Old title' } },
+  ], NOW);
+  assert.equal((await restore(w, file, false)).ok, true);
+  assert.equal(audioLines(w), 1, w.text());
+  w.out.length = 0;
+  assert.deepEqual(await restore(w, file, true), { ok: true, problems: [] }, w.text());
+  assert.match(w.text(), /youtube: updated\n\n1 updated/);
+});
+
+test('a line break inside a tag or a title is shown quoted, not by line', LIMIT, async () => {
+  const w = world();
+  w.yt['y-clip']!.snippet!.tags = ['a', 'b\n'];
+  const { lines } = await checkVideos(await items(), LEDGER, w.deps.sites, NOW, 'chan/clip');
+  assert.match(renderCheck(lines), /chan\/clip youtube: differs\n {2}tags: queue "a, b" \| site "a, b\\n"\n/);
+  await update(w, false);
+  assert.match(w.text(), /chan\/clip youtube: would change\n {2}tags: "a, b\\n" → "a, b"\n/);
 });

@@ -159,6 +159,10 @@ async function carryOut(entries: Entry[], write: boolean, deps: UpdateDeps): Pro
       for (const change of describeChange(field, liveValue(post.video, field), post.to[field])) print(`  ${change}`);
     }
     for (const note of post.notes) print(`  ${note}`);
+    // Not a difference: it counts neither as a note nor towards the exit code.
+    if (!refused && setsAudioLanguage(post.video, post.to)) {
+      print('  YouTube will set the audio language to US English because none is set; this cannot be undone here');
+    }
     if (write && (refused || post.notes.length > 0)) ok = false;
     // A post to be sent is counted by its result.
     if (!write || status !== 'to change') count(status);
@@ -327,6 +331,19 @@ function changes(
   return { to, notes };
 }
 
+/** The audio language YouTube gives a video whose `snippet` is sent without one. */
+const UNSET_AUDIO_LANGUAGE_BECOMES = 'en-US';
+
+/** Whether anything sent in the `snippet` part of a YouTube update. */
+const sendsText = (sent: EditableValues): boolean => keys(sent).some((field) => field !== 'publishAt');
+
+/** Whether sending these values makes YouTube fill in an audio language. */
+function setsAudioLanguage(video: LiveVideo, sent: EditableValues): boolean {
+  // Only a YouTube video has a resource.
+  const { resource } = video as Partial<YouTubeVideo>;
+  return resource !== undefined && sendsText(sent) && resource.snippet?.defaultAudioLanguage == null;
+}
+
 /** The settings besides `changed` that two reads of a post do not agree on. */
 function otherChanges(before: LiveVideo, after: LiveVideo, changed: EditableValues): string[] {
   const names = (['publishAt', 'title', 'description', 'tags'] as const)
@@ -346,7 +363,9 @@ function otherChanges(before: LiveVideo, after: LiveVideo, changed: EditableValu
       if (['title', 'description', 'tags', 'publishAt'].includes(field)) continue;
       const read = (video: LiveVideo): unknown =>
         ((video as Partial<YouTubeVideo>).resource?.[part] as Record<string, unknown> | undefined)?.[field];
-      if (read(before) !== read(after)) names.push(field);
+      const expected = field === 'defaultAudioLanguage'
+        && setsAudioLanguage(before, changed) && read(after) === UNSET_AUDIO_LANGUAGE_BECOMES;
+      if (read(before) !== read(after) && !expected) names.push(field);
     }
   }
   return names;
@@ -375,7 +394,8 @@ function describeChange(field: EditableField, from: any, to: any): string[] {
   const text = (value: any): string => (field === 'tags' ? value.join(', ') : value);
   const [old, next] = [text(from), text(to)];
   const quote = (value: string): string => JSON.stringify(value);
-  if (!isMultiline(old, next)) return [`${field}: ${quote(old)} → ${quote(next)}`];
+  // A line break inside a title or a tag is shown quoted: by line there may be nothing to show.
+  if (field !== 'description' || !isMultiline(old, next)) return [`${field}: ${quote(old)} → ${quote(next)}`];
   return lineChanges(old, next).map(({ from: was, to: now }) => {
     if (!now) return `${field}, line ${was!.line} removed: ${quote(was!.text)}`;
     if (!was) return `${field}, new line ${now.line} added: ${quote(now.text)}`;

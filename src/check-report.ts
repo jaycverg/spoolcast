@@ -153,7 +153,8 @@ export function renderCheck(lines: CheckLine[]): string {
 
 /** One line for one difference: a long text is shown at its first line that differs. */
 function describe({ field, queue, site }: Difference): string {
-  if (!isMultiline(queue, site)) return `${field}: queue ${quote(queue)} | site ${quote(site)}`;
+  // A line break inside a title or a tag is shown quoted: by line there may be nothing to show.
+  if (field !== 'description' || !isMultiline(queue, site)) return `${field}: queue ${quote(queue)} | site ${quote(site)}`;
   const [first, ...rest] = lineChanges(queue, site);
   const text = (side: LineChange['from']): string => (side === undefined ? '(none)' : quote(side.text));
   const more = rest.length === 0 ? ''
