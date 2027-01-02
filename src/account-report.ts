@@ -81,7 +81,6 @@ export async function reportAccounts(
         problems.push(`${account}: logs in to page ${page.id}, but ${saved.page_id} was saved.`);
       }
       if (!page.canPost) problems.push(`${account}: cannot post to this page.`);
-      if (ends && ends <= sources.now) problems.push(`${account}: data access has ended.`);
       rows.push({
         account,
         name:       page.name,
@@ -90,7 +89,8 @@ export async function reportAccounts(
         canPost:    page.canPost ? 'yes' : 'NO',
         audience:   page.followers === null ? '—' : `${page.followers} followers`,
         totals:     '—',
-        dataAccess: ends ? formatDateTime(ends) : 'no end date',
+        // Shown, not flagged: tokens past this date still answer these reads.
+        dataAccess: !ends ? 'no end date' : formatDateTime(ends) + (ends <= sources.now ? ' (passed)' : ''),
       });
       own('facebook', page.id, account);
     } catch (err) {

@@ -78,7 +78,7 @@ test('another id than the saved one, and two aliases on one account, are flagged
   ]);
 });
 
-test('a token that cannot post and ended data access are flagged', async () => {
+test('a token that cannot post is flagged; a passed data access date is only shown', async () => {
   const { rows, problems } = await report(
     { facebook: { alpha: { page_id: '201', page_token: 'good-page-token' } } },
     graphFor(['pages_show_list'], 1_000_000),
@@ -86,6 +86,6 @@ test('a token that cannot post and ended data access are flagged', async () => {
   assert.equal(rows[0]!.canPost, 'NO');
   assert.deepEqual(problems, [
     'facebook:alpha: cannot post to this page.',
-    'facebook:alpha: data access has ended.',
   ]);
+  assert.equal(rows[0]!.dataAccess, '1970-01-12 21:46 (passed)');
 });

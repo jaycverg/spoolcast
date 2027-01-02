@@ -175,7 +175,8 @@ USAGE
 OUTPUT
   One row per account: ACCOUNT, NAME, LOGIN ("works" or "FAILED"), SAME ID (is it
   still the channel or Page that was saved), CAN POST (Facebook), AUDIENCE, TOTALS
-  (YouTube videos and views), DATA ACCESS ENDS (Facebook).
+  (YouTube videos and views), DATA ACCESS ENDS (Facebook; marked "(passed)" once
+  that date is behind, which does not change the exit code).
   Problems are listed under the table, including one account saved under two aliases.
 
 EXIT CODES
