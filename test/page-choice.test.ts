@@ -248,7 +248,7 @@ test('a lone page is not taken over an alias that changed page while the list wa
   assert.equal(saved().shop.page_id, '202');
 });
 
-test('input ending at the page question saves nothing', async () => {
+test('input ending at the page question saves nothing', { timeout: 5000 }, async () => {
   const input = new PassThrough();
   input.end();
   const run = setup(twoPages, { ask: (q) => askLine(q, input, new PassThrough()) });

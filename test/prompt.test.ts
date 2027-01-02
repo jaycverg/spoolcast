@@ -6,6 +6,8 @@ import { test } from 'node:test';
 import { askLine } from '../src/prompt.js';
 
 const ENDED = /Input ended before an answer was given\. Nothing saved\./;
+// A question that never settles must fail its test, not stall the suite.
+const LIMIT = { timeout: 5000 };
 
 /** An input that gets `text` and then ends. */
 function piped(text: string): PassThrough {
@@ -25,11 +27,11 @@ for (const [label, text, answer] of [
   });
 }
 
-test('input that ends with no answer is an error', async () => {
+test('input that ends with no answer is an error', LIMIT, async () => {
   await assert.rejects(askLine('? ', piped(''), new PassThrough()), ENDED);
 });
 
-test('input that had already ended is an error', async () => {
+test('input that had already ended is an error', LIMIT, async () => {
   const input = new PassThrough();
   input.end();
   input.resume();
