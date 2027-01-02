@@ -1,6 +1,6 @@
 {
   "name": "spoolcast",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Spool folder → scheduled YouTube & Facebook uploads. Drop a folder, run once, never double-post.",
   "keywords": [
     "youtube",
@@ -36,9 +36,10 @@
   "scripts": {
     "build": "tsc",
     "clean": "rm -rf dist",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
     "start": "tsx src/cli.ts",
-    "prepublishOnly": "npm run clean && npm run typecheck && npm run build"
+    "prepublishOnly": "npm run clean && npm run typecheck && npm run build",
+    "test": "tsx --test test/*.test.ts"
   },
   "dependencies": {
     "googleapis": "^144.0.0"

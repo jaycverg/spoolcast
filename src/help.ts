@@ -11,10 +11,13 @@ const OVERVIEW = `spoolcast - upload scheduled videos from a local queue folder 
 USAGE
   spoolcast run --dry-run                      Preview the plan. Offline, changes nothing. Start here.
   spoolcast run [--force <key-or-prefix>]      LIVE: upload every queued item not yet posted
+  spoolcast list [--channel <folder>] [--last <n>] [--from <date>] [--to <date>]
+                                               Show queued and uploaded videos. Offline
+  spoolcast accounts                           Check every saved login
   spoolcast auth youtube [--name <alias>]      Authorize a YouTube channel (needs a browser)
-  spoolcast auth facebook [--name <alias>] [--token <token>]
+  spoolcast auth facebook [--name <alias>] [--token <token>] [--page <page-id>]
                                                Authorize a Facebook Page
-  spoolcast help [run|auth]                    Show help (same as <command> --help or -h)
+  spoolcast help [run|list|accounts|auth]      Show help (same as <command> --help or -h)
   spoolcast --version                          Print the installed version
 
 WORKFLOW
@@ -75,6 +78,7 @@ BEHAVIOR
   Without --dry-run this uploads for real, with no confirmation prompt.
   An item key is the video's path under queue/ without its extension: mychannel/my-video
   Each item is tracked per target. Posted targets are skipped; failed ones are retried.
+  New YouTube uploads notify the channel's subscribers.
   YouTube's default daily quota allows about 6 uploads.
 
 OUTPUT
@@ -101,13 +105,15 @@ const AUTH = `spoolcast auth - authorize an account to upload to
 
 USAGE
   spoolcast auth youtube [--name <alias>]
-  spoolcast auth facebook [--name <alias>] [--token <token>]
+  spoolcast auth facebook [--name <alias>] [--token <token>] [--page <page-id>]
 
 OPTIONS
   --name <alias>   Alias to save the account under, used in targets as "<platform>:<alias>".
                    Default: derived from the channel or Page name. Reusing an alias
                    replaces that account.
   --token <token>  Facebook only: short-lived user token. Prompted for when omitted.
+  --page <page-id> Facebook only: save this Page, even when Facebook leaves it out of
+                   the list.
   -h, --help       Show this message. Starts no authorization.
 
 YOUTUBE
@@ -119,14 +125,65 @@ FACEBOOK
             {"app_id": "...", "app_secret": "..."}
   Get a token at https://developers.facebook.com/tools/explorer with the scopes
   pages_show_list, pages_manage_posts, pages_read_engagement.
-  With --token there are no prompts, unless the token manages several Pages.
+  Facebook options it does not know are rejected.
+  With --token and --page there are no prompts. Without --page it asks which Page to
+  save when there are several, or when --name names neither the only Page nor one
+  already saved under that alias. With no terminal to ask in, it saves nothing, lists
+  the Pages and exits 1. It always prints the Page saved and the one it replaced.
 
 RESULT
   Saves credentials to .secrets/tokens.json and prints the target string to use.
   Exit code 0 on success, 1 on failure.
 `;
 
-const TOPICS: Record<string, string> = { run: RUN, auth: AUTH };
+const LIST = `spoolcast list - show queued and uploaded videos
+
+USAGE
+  spoolcast list [--channel <folder>] [--last <n>] [--from <YYYY-MM-DD>] [--to <YYYY-MM-DD>]
+
+  Reads queue/ only: no network, no credentials, no writes.
+
+OPTIONS
+  --channel <folder>   Only this channel.
+  --last <n>           Only the n most recently uploaded videos.
+  --from <date>        Only publish times on or after this day.
+  --to <date>          Only publish times on or before this day.
+  -h, --help           Show this message.
+
+  Days are in the computer's timezone. Unknown options are rejected.
+
+OUTPUT
+  One row per video and target, newest upload first: ITEM, TARGET, STATE, UPLOADED,
+  PUBLISH, TITLE, LINK. The header names the timezone.
+  STATE is "scheduled", "publish time passed", "failed" or "not uploaded"; "posted"
+  when the publish time is not known. A ledger entry whose video is gone is listed
+  with the title "(file missing)". A date filter leaves out videos with no known
+  publish time and prints how many.
+
+EXIT CODES
+  0  Everything was read.
+  1  A flag was rejected, or something could not be read (a line says what).
+`;
+
+const ACCOUNTS = `spoolcast accounts - check every saved login
+
+USAGE
+  spoolcast accounts
+
+  Reads .secrets/ and asks YouTube and Facebook. Changes nothing. Takes no options.
+
+OUTPUT
+  One row per account: ACCOUNT, NAME, LOGIN ("works" or "FAILED"), SAME ID (is it
+  still the channel or Page that was saved), CAN POST (Facebook), AUDIENCE, TOTALS
+  (YouTube videos and views), DATA ACCESS ENDS (Facebook).
+  Problems are listed under the table, including one account saved under two aliases.
+
+EXIT CODES
+  0  Every login works and nothing is flagged.
+  1  Something failed or is flagged (a line says what).
+`;
+
+const TOPICS: Record<string, string> = { run: RUN, list: LIST, accounts: ACCOUNTS, auth: AUTH };
 
 /** Whether the arguments ask for help, in any position (`-h`, `--help`). */
 export function wantsHelp(args: string[]): boolean {

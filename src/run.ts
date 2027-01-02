@@ -18,12 +18,11 @@
  *                              Matches an exact item key or any key under that path prefix.
  */
 
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import { PATHS } from './config.js';
-import { listVideoFiles, resolveMetaForVideo } from './video.js';
+import { scanQueue, matchesKey } from './queue.js';
+import { formatTable, errMsg } from './format.js';
 import { loadState, saveState, isPosted, markPosted, markFailed, migrateLedgerKeys } from './state.js';
-import { readChannelManifest, readManifest, type ChannelMeta } from './manifest.js';
+import { readManifest } from './manifest.js';
 import { uploadToYouTube } from './upload-youtube.js';
 import { uploadToFacebook } from './upload-facebook.js';
 import { uploadReelToFacebook } from './upload-facebook-reel.js';
@@ -43,7 +42,7 @@ const forceArg: string | undefined =
  * pre-migration folder name still forces the videos now keyed beneath it).
  */
 function isForced(key: string): boolean {
-  return forceArg !== undefined && (key === forceArg || key.startsWith(forceArg + '/'));
+  return forceArg !== undefined && matchesKey(key, forceArg);
 }
 
 // ---------------------------------------------------------------------------
@@ -51,80 +50,18 @@ function isForced(key: string): boolean {
 // ---------------------------------------------------------------------------
 const YT_DAILY_QUOTA_WARN = 6;
 
-/**
- * A queued video item (one video + its meta) that passed validation, ready to upload or plan.
- * - `key`         — ledger key & display name: the relative path to the video stem.
- * - `videoPath`   — absolute path to the video file.
- * - `metaPath`    — absolute path to the resolved meta file (stem-named or shared).
- * - `channelMeta` — the parsed channel meta (supplies targets + shared layers).
- */
-interface QueuedItem {
-  key:         string;
-  videoPath:   string;
-  metaPath:    string;
-  channelMeta: ChannelMeta;
-}
-
 async function main(): Promise<void> {
-  // Scan queue/ two levels deep. Top level: each directory child is a channel
-  // (the queue/state.json file is naturally excluded by the isDirectory filter).
-  const queueEntries = await fs.readdir(PATHS.queue, { withFileTypes: true }).catch(() => {
+  const scan = await scanQueue();
+  if (!scan) {
     console.error(`Queue directory not found: ${PATHS.queue}`);
     console.error('Create it with at least one channel folder before running.');
     process.exit(1);
-  });
-
-  const channels = queueEntries
-    .filter((e) => e.isDirectory())
-    .map((e) => e.name)
-    .sort();
+  }
+  const { channels, items } = scan;
 
   if (channels.length === 0) {
     console.log('Queue is empty — nothing to do.');
     return;
-  }
-
-  // Collect valid video items across all channels, keyed by their video stem path.
-  const items: QueuedItem[] = [];
-  for (const channel of channels) {
-    const channelPath = path.join(PATHS.queue, channel);
-
-    // Read + validate the channel meta. Missing/invalid meta or empty targets
-    // skips the whole channel.
-    let channelMeta: ChannelMeta;
-    try {
-      channelMeta = await readChannelManifest(channelPath);
-    } catch (err) {
-      console.warn(`[skip] ${channel}: ${errMsg(err)}`);
-      continue;
-    }
-
-    // Two sources of video items per channel:
-    //   1. videos directly under the channel folder (channel-root items), and
-    //   2. videos inside each immediate sub-folder.
-    // The channel-root `_meta.json`/`meta.json` is the channel manifest, so a channel-root
-    // video must carry its own `<stem>.json` (no shared-meta fallback). Sub-folder videos
-    // may fall back to the sub-folder's `meta.json`.
-    const locations: Array<{ dir: string; allowSharedMeta: boolean }> = [
-      { dir: channelPath, allowSharedMeta: false },
-    ];
-    const channelEntries = await fs.readdir(channelPath, { withFileTypes: true }).catch(() => []);
-    for (const sub of channelEntries.filter((e) => e.isDirectory()).map((e) => e.name).sort()) {
-      locations.push({ dir: path.join(channelPath, sub), allowSharedMeta: true });
-    }
-
-    for (const { dir, allowSharedMeta } of locations) {
-      for (const videoPath of await listVideoFiles(dir)) {
-        const key = ledgerKey(videoPath);
-        const metaPath = await resolveMetaForVideo(videoPath, allowSharedMeta);
-        if (!metaPath) {
-          const want = allowSharedMeta ? 'meta.json or <video-name>.json' : '<video-name>.json';
-          console.warn(`[skip] ${key}: missing ${want} for ${path.basename(videoPath)}`);
-          continue;
-        }
-        items.push({ key, videoPath, metaPath, channelMeta });
-      }
-    }
   }
 
   if (items.length === 0) {
@@ -186,31 +123,15 @@ async function main(): Promise<void> {
     }
 
     // Print a clean aligned table.
-    const colWidths = {
-      folder:      Math.max(6,  ...rows.map((r) => r.folder.length)),
-      target:      Math.max(6,  ...rows.map((r) => r.target.length)),
-      action:      Math.max(6,  ...rows.map((r) => r.action.length)),
-      scheduledAt: Math.max(11, ...rows.map((r) => r.scheduledAt.length)),
-    };
-
-    const header =
-      pad('ITEM', colWidths.folder)       + '  ' +
-      pad('TARGET', colWidths.target)     + '  ' +
-      pad('ACTION', colWidths.action)     + '  ' +
-      pad('SCHEDULED AT', colWidths.scheduledAt);
-
-    const sep = '-'.repeat(header.length);
-    console.log(header);
-    console.log(sep);
-
-    for (const r of rows) {
-      console.log(
-        pad(r.folder,      colWidths.folder)      + '  ' +
-        pad(r.target,      colWidths.target)      + '  ' +
-        pad(r.action,      colWidths.action)      + '  ' +
-        pad(r.scheduledAt, colWidths.scheduledAt),
-      );
-    }
+    console.log(formatTable(
+      [
+        { title: 'ITEM',         min: 6 },
+        { title: 'TARGET',       min: 6 },
+        { title: 'ACTION',       min: 6 },
+        { title: 'SCHEDULED AT', min: 11 },
+      ],
+      rows.map((r) => [r.folder, r.target, r.action, r.scheduledAt]),
+    ));
 
     const plannedCount = rows.filter((r) => r.action.startsWith('would-upload')).length;
     const skippedCount = rows.length - plannedCount;
@@ -283,28 +204,6 @@ async function main(): Promise<void> {
   }
 
   console.log('\nDone.');
-}
-
-// ---------------------------------------------------------------------------
-// Utility helpers
-// ---------------------------------------------------------------------------
-
-/**
- * The ledger key for a video item: the queue-relative path to the video file with
- * its extension stripped, using POSIX separators (e.g. "channel/sub/clip").
- */
-function ledgerKey(videoPath: string): string {
-  const rel   = path.relative(PATHS.queue, videoPath);
-  const noExt = rel.slice(0, rel.length - path.extname(rel).length);
-  return noExt.split(path.sep).join('/');
-}
-
-function errMsg(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
-
-function pad(s: string, len: number): string {
-  return s.padEnd(len, ' ');
 }
 
 main().catch((err) => {

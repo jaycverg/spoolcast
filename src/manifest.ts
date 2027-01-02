@@ -159,6 +159,49 @@ export async function readManifest(
   channel: ChannelMeta,
   target: Target | null = null,
 ): Promise<ResolvedMeta> {
+  const { meta, publishAtRaw } = await mergeMeta(metaPath, videoPath, channel, target);
+
+  // Validate Facebook scheduling window if this is for Facebook.
+  if (target?.platform === 'facebook') {
+    const nowSecs  = Math.floor(Date.now() / 1000);
+    const diffSecs = meta.publishAtUnix - nowSecs;
+    if (diffSecs < FB_MIN_SCHEDULE_SECS) {
+      throw new Error(
+        `publishAt "${publishAtRaw}" is less than 10 minutes in the future ` +
+        `(diff=${diffSecs}s). Facebook requires at least 10 minutes.`
+      );
+    }
+    if (diffSecs > FB_MAX_SCHEDULE_SECS) {
+      throw new Error(
+        `publishAt "${publishAtRaw}" is more than 6 months in the future ` +
+        `(diff=${diffSecs}s). Facebook does not allow scheduling beyond 6 months.`
+      );
+    }
+  }
+
+  return meta;
+}
+
+/**
+ * `readManifest` without the Facebook scheduling-window check, for reading videos
+ * that may already be published.
+ */
+export async function resolveMeta(
+  metaPath: string,
+  videoPath: string,
+  channel: ChannelMeta,
+  target: Target | null = null,
+): Promise<ResolvedMeta> {
+  return (await mergeMeta(metaPath, videoPath, channel, target)).meta;
+}
+
+/** Merge the channel and video layers for one target; also returns publishAt as written. */
+async function mergeMeta(
+  metaPath: string,
+  videoPath: string,
+  channel: ChannelMeta,
+  target: Target | null,
+): Promise<{ meta: ResolvedMeta; publishAtRaw: string }> {
   const raw = await fs.readFile(metaPath, 'utf8');
 
   const base = JSON.parse(raw) as RawMeta;
@@ -192,25 +235,7 @@ export async function readManifest(
   const publishAtUTC  = toRfc3339Utc(publishDate);
   const publishAtUnix = Math.floor(publishDate.getTime() / 1000);
 
-  // Validate Facebook scheduling window if this is for Facebook.
-  if (target?.platform === 'facebook') {
-    const nowSecs  = Math.floor(Date.now() / 1000);
-    const diffSecs = publishAtUnix - nowSecs;
-    if (diffSecs < FB_MIN_SCHEDULE_SECS) {
-      throw new Error(
-        `publishAt "${merged.publishAt}" is less than 10 minutes in the future ` +
-        `(diff=${diffSecs}s). Facebook requires at least 10 minutes.`
-      );
-    }
-    if (diffSecs > FB_MAX_SCHEDULE_SECS) {
-      throw new Error(
-        `publishAt "${merged.publishAt}" is more than 6 months in the future ` +
-        `(diff=${diffSecs}s). Facebook does not allow scheduling beyond 6 months.`
-      );
-    }
-  }
-
-  return {
+  const meta: ResolvedMeta = {
     title:         merged.title.trim(),
     description:   merged.description,
     tags:          merged.tags ?? [],
@@ -221,6 +246,7 @@ export async function readManifest(
     playlistId:    merged.playlistId ?? null,
     format,
   };
+  return { meta, publishAtRaw: merged.publishAt };
 }
 
 // ---------------------------------------------------------------------------

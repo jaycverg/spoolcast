@@ -38,6 +38,14 @@ switch (command) {
     await import('./run.js');
     break;
 
+  case 'list':
+    await import('./list.js');
+    break;
+
+  case 'accounts':
+    await import('./accounts.js');
+    break;
+
   case 'auth':
     if (subcommand === 'youtube') await import('./auth-youtube.js');
     else if (subcommand === 'facebook') await import('./auth-facebook.js');
